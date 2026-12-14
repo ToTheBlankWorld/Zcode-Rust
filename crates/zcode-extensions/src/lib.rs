@@ -40,6 +40,42 @@ pub struct PluginToolDef {
     pub input_schema: Value,
     /// argv executed WITHOUT a shell; validated (non-empty, no shell metachars in argv[0]).
     pub command: Vec<String>,
+    /// Declares the tool needs network access (requires the `net`
+    /// capability AND explicit user opt-in; default-deny otherwise).
+    #[serde(default)]
+    pub network: bool,
+}
+
+/// Capabilities a plugin manifest may declare. Anything else is rejected
+/// with a diagnostic (default-deny for unknown capabilities).
+pub const KNOWN_CAPABILITIES: &[&str] = &[
+    "exec",
+    "fs:read",
+    "fs:write",
+    "net",
+    "env",
+    "mcp",
+    "workspace",
+];
+
+/// Registration gate for one plugin tool.
+pub fn tool_gate(
+    def: &PluginToolDef,
+    permissions: &[String],
+    allow_network: bool,
+) -> std::result::Result<(), String> {
+    if !permissions.iter().any(|p| p == "exec") {
+        return Err("missing required capability 'exec'".into());
+    }
+    if def.network {
+        if !permissions.iter().any(|p| p == "net") {
+            return Err("tool declares network use but manifest lacks 'net' capability".into());
+        }
+        if !allow_network {
+            return Err("network capability not enabled by user (set ZCODE_PLUGIN_ALLOW_NETWORK=1 to opt in)".into());
+        }
+    }
+    Ok(())
 }
 fn default_tool_schema() -> Value {
     Value::Object(Default::default())
@@ -236,12 +272,37 @@ pub fn discover(workspace: &Path, user_root: &Path, disabled: &HashSet<String>) 
                                         .cloned()
                                         .unwrap_or_else(default_tool_schema),
                                     command,
+                                    network: tv
+                                        .get("network")
+                                        .and_then(|x| x.as_bool())
+                                        .unwrap_or(false),
                                 });
                             }
                         }
+                        let permissions: Vec<String> = permissions.into_iter().filter(|perm| {
+                            if KNOWN_CAPABILITIES.contains(&perm.as_str()) { true } else {
+                                ext.diagnostics.push(format!("plugin {name}: unknown capability '{perm}' ignored (default-deny)"));
+                                false
+                            }
+                        }).collect();
                         if !tools.is_empty() && permissions.is_empty() {
                             ext.diagnostics.push(format!("plugin {name}: declares {} tool(s) but no permissions; tools will not be registered", tools.len()));
                             tools.clear();
+                        } else if !tools.is_empty() {
+                            let allow_network = std::env::var("ZCODE_PLUGIN_ALLOW_NETWORK")
+                                .map(|v| v == "1")
+                                .unwrap_or(false);
+                            let mut kept: Vec<PluginToolDef> = Vec::new();
+                            for def in tools.drain(..) {
+                                match tool_gate(&def, &permissions, allow_network) {
+                                    Ok(()) => kept.push(def),
+                                    Err(e) => ext.diagnostics.push(format!(
+                                        "plugin {name}: tool {} not registered: {e}",
+                                        def.name
+                                    )),
+                                }
+                            }
+                            tools = kept;
                         }
                         ext.plugins.push(PluginInfo {
                             name: name.clone(),
@@ -427,10 +488,53 @@ mod tests {
         let ws = base.join("ws");
         let pdir = ws.join(".zcode/plugins/safe");
         std::fs::create_dir_all(&pdir).unwrap();
-        std::fs::write(pdir.join("plugin.json"), r#"{"name":"safe","permissions":["fs:read"],"tools":[{"name":"echo","command":["python3","t.py"]}]}"#).unwrap();
+        std::fs::write(pdir.join("plugin.json"), r#"{"name":"safe","permissions":["exec","fs:read"],"tools":[{"name":"echo","command":["python3","t.py"]}]}"#).unwrap();
         let ext = discover(&ws, &base.join("user"), &HashSet::new());
         assert_eq!(ext.plugins[0].tools.len(), 1);
         assert_eq!(ext.plugins[0].tools[0].name, "echo");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn capability_gate_and_unknown_capability() {
+        let def_net = PluginToolDef {
+            name: "fetch".into(),
+            description: String::new(),
+            input_schema: Value::Object(Default::default()),
+            command: vec!["x".into()],
+            network: true,
+        };
+        let def_local = PluginToolDef {
+            network: false,
+            ..def_net.clone()
+        };
+        assert!(tool_gate(&def_local, &["exec".to_string()], false).is_ok());
+        assert!(tool_gate(&def_local, &[], false).is_err());
+        assert!(
+            tool_gate(&def_net, &["exec".into(), "net".into()], false).is_err(),
+            "user opt-in required"
+        );
+        assert!(tool_gate(&def_net, &["exec".into(), "net".into()], true).is_ok());
+        assert!(
+            tool_gate(&def_net, &["exec".into()], true).is_err(),
+            "net capability required"
+        );
+        // unknown capability in a manifest is dropped with a diagnostic
+        let base =
+            std::env::temp_dir().join(format!("zcode-ext-unknowncap-{}", std::process::id()));
+        let ws = base.join("ws");
+        let pdir = ws.join(".zcode/plugins/u");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(pdir.join("plugin.json"), r#"{"name":"u","permissions":["exec","fly"],"tools":[{"name":"t","command":["python3","t.py"]}]}"#).unwrap();
+        let ext = discover(&ws, &base.join("user"), &HashSet::new());
+        assert!(
+            ext.diagnostics
+                .iter()
+                .any(|d| d.contains("unknown capability 'fly'")),
+            "{:?}",
+            ext.diagnostics
+        );
+        assert_eq!(ext.plugins[0].tools.len(), 1);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

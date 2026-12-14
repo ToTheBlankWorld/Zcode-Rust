@@ -175,6 +175,7 @@ impl AgentRuntime {
                         def: def.clone(),
                         plugin_dir: dir.clone(),
                         timeout_secs: 10,
+                        capabilities: plugin.permissions.clone(),
                     }));
             }
         }

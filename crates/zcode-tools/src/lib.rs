@@ -1019,6 +1019,8 @@ pub struct PluginTool {
     pub def: zcode_extensions::PluginToolDef,
     pub plugin_dir: PathBuf,
     pub timeout_secs: u64,
+    /// Manifest-declared capabilities granted at registration (for audit).
+    pub capabilities: Vec<String>,
 }
 #[async_trait::async_trait]
 impl Tool for PluginTool {
@@ -1545,9 +1547,11 @@ mod tests {
                 description: "echo tool".into(),
                 input_schema: json!({"type": "object"}),
                 command: vec![python.into(), script.to_string_lossy().to_string()],
+                network: false,
             },
             plugin_dir: dir.clone(),
             timeout_secs: 10,
+            capabilities: vec!["exec".into()],
         };
         assert_eq!(tool.spec().name, "plugin__demo__echo");
         let mut ctx = ToolContext::new(dir.clone());
@@ -1578,9 +1582,11 @@ mod tests {
                 description: "slow".into(),
                 input_schema: json!({"type": "object"}),
                 command: vec![python.into(), script.to_string_lossy().to_string()],
+                network: false,
             },
             plugin_dir: dir.clone(),
             timeout_secs: 1,
+            capabilities: vec!["exec".into()],
         };
         let mut ctx = ToolContext::new(dir.clone());
         ctx.permission_mode = PermissionMode::WorkspaceWrite;

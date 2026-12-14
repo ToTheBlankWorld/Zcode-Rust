@@ -1,3 +1,5 @@
+mod tui;
+
 use clap::{Parser, Subcommand};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -35,6 +37,11 @@ struct Cli {
 }
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    /// Full-screen terminal UI (ratatui)
+    Tui {
+        #[arg(long)]
+        session: Option<String>,
+    },
     /// Interactive chat REPL
     Chat {
         #[arg(long)]
@@ -226,6 +233,29 @@ async fn main() -> anyhow::Result<()> {
         Some(Cmd::Init) => {
             cfg.save()?;
             println!("wrote {}", cfg.data_dir.join("config.json").display());
+        }
+        Some(Cmd::Tui { session }) => {
+            let rt = std::sync::Arc::new(runtime(&cfg));
+            let sess = if let Some(id) = session {
+                rt.store
+                    .as_ref()
+                    .and_then(|s| s.load_session(id).ok().flatten())
+                    .unwrap_or_else(|| {
+                        Session::new(
+                            cfg.workspace.to_string_lossy().to_string(),
+                            cfg.model.clone(),
+                        )
+                    })
+            } else {
+                Session::new(
+                    cfg.workspace.to_string_lossy().to_string(),
+                    cfg.model.clone(),
+                )
+            };
+            tui::run_tui(rt.clone(), sess, move |rt2, s2| async move {
+                chat_loop(&rt2, s2).await
+            })
+            .await?;
         }
         Some(Cmd::Chat { session }) => {
             let rt = runtime(&cfg);

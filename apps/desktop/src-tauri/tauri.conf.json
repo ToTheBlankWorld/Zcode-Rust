@@ -10,7 +10,7 @@
     "frontendDist": "../../../frontend/dist"
   },
   "app": { "windows": [{ "title": "Zcode-Rust", "width": 1680, "height": 1000 }] },
-  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico"], "createUpdaterArtifacts": false },
+  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico", "icons/icon.png"], "createUpdaterArtifacts": false },
   "plugins": {
     "updater": {
       "active": false,

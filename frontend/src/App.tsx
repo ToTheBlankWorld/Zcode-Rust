@@ -289,7 +289,7 @@ export default function App() {
     <div className={`shell ${paneTab ? "pane-open" : ""}`}>
       <aside className="sidebar">
         <div className="brand-row">
-          <span className="logo-box">Z</span>
+          <img className="logo-img" src="icon.png" alt="Zcode-Rust" />
           <button className="icon-btn" onClick={goBack} disabled={histIdx <= 0} title="Back"><IconChevronLeft /></button>
           <button className="icon-btn" onClick={goForward} disabled={histIdx >= hist.length - 1} title="Forward"><IconChevronRight /></button>
         </div>

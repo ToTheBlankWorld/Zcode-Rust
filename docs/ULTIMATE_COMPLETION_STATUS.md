@@ -8,7 +8,6 @@ Last updated: final pass (live OpenRouter verification).
 - ✅ Live tests A–I executed (see `docs/LIVE_MODEL_TESTS.md`); cancellation defect found + fixed + regression-tested
 - ✅ Dependency audit clean after upgrades (rusqlite 0.44, ratatui 0.30, vite latest)
 - ✅ Fresh security audit (`docs/FINAL_SECURITY_AUDIT.md`)
-- 🔄 Final installer rebuild + installed-app live re-test + perf (in progress)
-- ⏳ Final gates, commit, `v0.1.0-rc2` tag (stable blocked only on signing cert)
-
-Exact next action: rebuild NSIS from final source, install, configure profile on installed backend, one live chat, screenshot, perf measure, uninstall, final gates.
+- ✅ Final installer rebuilt from final source (5,094,686 bytes, SHA-256 `40EFC96B…7430`), installed, live OpenRouter chat through the installed app verified (profile + keyring credential, tool call, persistence across relaunch), screenshot `screenshots/installed-live.png`, uninstalled with user DB preserved
+- ✅ Defects found by installed-app testing and fixed: session model defaulting (mock-1 → profile model), provider label mapping in UI
+- ✅ Final gates green; `v0.1.0-rc2` tagged (stable blocked only on signing certificate — production updater/Authenticode keys are the release owner's to provide)

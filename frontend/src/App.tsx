@@ -47,7 +47,7 @@ export default function App() {
         if (!h) throw new Error("server unreachable");
         setStatus(`server ${h.status} · v${h.version}`);
         const cfg = await api.config();
-        setProvider(String(cfg.config?.provider ?? "mock")); setModel(String(cfg.config?.model ?? "mock-1"));
+        setProvider(String(cfg.config?.provider ?? "mock").replace("open_ai", "openai")); setModel(String(cfg.config?.model ?? "mock-1"));
         setTools((await api.tools()).tools);
         await refreshSessions();
         const list = (await api.sessions()).sessions;

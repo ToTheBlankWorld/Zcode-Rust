@@ -9,7 +9,7 @@
     "beforeBuildCommand": "npm --prefix ../../frontend run build",
     "frontendDist": "../../../frontend/dist"
   },
-  "app": { "windows": [{ "title": "Zcode-Rust", "width": 1280, "height": 800 }] },
+  "app": { "windows": [{ "title": "Zcode-Rust", "width": 1680, "height": 1000 }] },
   "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico"], "createUpdaterArtifacts": false },
   "plugins": {
     "updater": {

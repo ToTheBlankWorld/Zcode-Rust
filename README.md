@@ -130,8 +130,12 @@ $env:OPENAI_API_KEY = "sk-..."
 cargo run -p zcode-cli -- --provider openai --model gpt-4o-mini --prompt "review the README"
 ```
 
-Keys are read from the environment only — never stored on disk or returned by
-the API. See [docs/PROVIDER_GUIDE.md](docs/PROVIDER_GUIDE.md) and
+Keys are read from the environment or the OS credential store — never stored
+in config/SQLite or returned by the API. **Live-verified against OpenRouter
+(`meta/muse-ember-1.1:free`)**: conversation, multi-turn memory, tool calling,
+bug fixing, approvals, and cancellation all exercised against the real model
+(see [docs/LIVE_MODEL_TESTS.md](docs/LIVE_MODEL_TESTS.md)). See
+[docs/PROVIDER_GUIDE.md](docs/PROVIDER_GUIDE.md) and
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Security

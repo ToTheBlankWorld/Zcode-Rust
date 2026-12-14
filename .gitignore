@@ -7,3 +7,8 @@ frontend/dist/
 *.db-wal
 .DS_Store
 .env
+.livetest-*/
+.livetest-*.ps1
+.livetest-*.json
+.livetest-*.txt
+__pycache__/

@@ -11,3 +11,4 @@ serde_json.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 zcode-core = { path = "../zcode-core" }
+zcode-mcp = { path = "../zcode-mcp" }

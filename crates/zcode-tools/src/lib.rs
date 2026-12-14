@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use zcode_core::{CoreError, PermissionMode, Result, ToolSpec};
+use zcode_core::{now_ms, AgentEvent, CoreError, PermissionMode, Result, ToolSpec};
 
 #[derive(Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
@@ -27,6 +27,269 @@ impl CancelToken {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RiskLevel {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+impl RiskLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+/// Classify a tool call's risk. The trusted application layer owns this —
+/// model output never influences the classification except through the
+/// (inspectable) arguments themselves.
+pub fn classify_risk(tool: &str, args: &Value) -> (RiskLevel, String) {
+    if tool == "bash" {
+        let cmd = args
+            .get("command")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        const CRITICAL: &[&str] = &[
+            "rm -rf",
+            "rmdir /s",
+            "del /",
+            "format ",
+            "mkfs",
+            "drop table",
+            "truncate table",
+            "dd if=",
+            "> /dev/",
+            "cipher /w",
+        ];
+        for pat in CRITICAL {
+            if cmd.contains(pat) {
+                return (
+                    RiskLevel::Critical,
+                    format!("potentially destructive command pattern '{pat}'"),
+                );
+            }
+        }
+        const HIGH: &[&str] = &[
+            "git push",
+            "npm publish",
+            "cargo publish",
+            "curl ",
+            "wget ",
+            "invoke-expression",
+            "iex ",
+            "| sh",
+            "|sh",
+            "sudo ",
+            "runas ",
+        ];
+        for pat in HIGH {
+            if cmd.contains(pat) {
+                return (
+                    RiskLevel::High,
+                    format!("high-impact command pattern '{pat}'"),
+                );
+            }
+        }
+        return (RiskLevel::High, "shell command execution".into());
+    }
+    if tool.starts_with("mcp__") {
+        return (RiskLevel::High, "external MCP tool execution".into());
+    }
+    match tool {
+        "write_file" | "edit_file" => (RiskLevel::Medium, "modifies workspace files".into()),
+        "git" => (RiskLevel::Low, "read-only git inspection".into()),
+        _ => (RiskLevel::Low, "read-only workspace operation".into()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalDecision {
+    AllowOnce,
+    AllowSession,
+    Deny,
+}
+impl ApprovalDecision {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AllowOnce => "allow_once",
+            Self::AllowSession => "allow_session",
+            Self::Deny => "deny",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "allow_once" => Some(Self::AllowOnce),
+            "allow_session" => Some(Self::AllowSession),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ApprovalRequest {
+    pub id: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub risk: RiskLevel,
+    pub reason: String,
+    pub workspace: String,
+    pub expires_at: i64,
+}
+#[derive(Debug, Clone)]
+pub struct ApprovalRecord {
+    pub id: String,
+    pub tool: String,
+    pub risk: String,
+    pub decision: String,
+    pub created_at: i64,
+}
+
+#[async_trait::async_trait]
+pub trait Approver: Send + Sync {
+    async fn request(&self, req: ApprovalRequest) -> ApprovalDecision;
+    async fn set_event_sender(&self, _tx: tokio::sync::mpsc::Sender<AgentEvent>) {}
+    async fn clear_event_sender(&self) {}
+}
+
+/// Expire-aware approval broker. Pending requests block the agent loop until
+/// a trusted UI/API decides or the timeout elapses (fail-closed: timeout =
+/// deny). "Allow session" remembers the tool name for this process only.
+#[derive(Clone)]
+pub struct ApprovalManager {
+    pending: Arc<std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<ApprovalDecision>>>>,
+    pending_info: Arc<std::sync::Mutex<HashMap<String, ApprovalRequest>>>,
+    session_allowed: Arc<std::sync::Mutex<HashSet<String>>>,
+    history: Arc<std::sync::Mutex<Vec<ApprovalRecord>>>,
+    event_tx: Arc<std::sync::Mutex<Option<tokio::sync::mpsc::Sender<AgentEvent>>>>,
+    timeout_secs: u64,
+}
+impl Default for ApprovalManager {
+    fn default() -> Self {
+        Self::with_timeout(120)
+    }
+}
+impl ApprovalManager {
+    pub fn with_timeout(timeout_secs: u64) -> Self {
+        Self {
+            pending: Default::default(),
+            pending_info: Default::default(),
+            session_allowed: Default::default(),
+            history: Default::default(),
+            event_tx: Default::default(),
+            timeout_secs,
+        }
+    }
+    pub fn timeout_secs(&self) -> u64 {
+        self.timeout_secs
+    }
+    pub fn pending_list(&self) -> Vec<ApprovalRequest> {
+        let mut v: Vec<ApprovalRequest> = self
+            .pending_info
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect();
+        v.sort_by_key(|a| a.expires_at);
+        v
+    }
+    pub fn history(&self) -> Vec<ApprovalRecord> {
+        self.history.lock().unwrap().clone()
+    }
+    pub fn is_session_allowed(&self, tool: &str) -> bool {
+        self.session_allowed.lock().unwrap().contains(tool)
+    }
+    /// Resolve a pending request. Returns false if unknown/expired (stale
+    /// approvals can never execute later state changes).
+    pub fn decide(&self, id: &str, decision: ApprovalDecision) -> bool {
+        let sender = { self.pending.lock().unwrap().remove(id) };
+        let info = { self.pending_info.lock().unwrap().remove(id) };
+        match (sender, info) {
+            (Some(tx), Some(info)) => {
+                if matches!(decision, ApprovalDecision::AllowSession) {
+                    self.session_allowed
+                        .lock()
+                        .unwrap()
+                        .insert(info.tool.clone());
+                }
+                self.history.lock().unwrap().push(ApprovalRecord {
+                    id: info.id.clone(),
+                    tool: info.tool.clone(),
+                    risk: info.risk.as_str().into(),
+                    decision: decision.as_str().into(),
+                    created_at: now_ms(),
+                });
+                tx.send(decision).is_ok()
+            }
+            _ => false,
+        }
+    }
+    fn record(&self, req: &ApprovalRequest, decision: ApprovalDecision) {
+        self.history.lock().unwrap().push(ApprovalRecord {
+            id: req.id.clone(),
+            tool: req.tool.clone(),
+            risk: req.risk.as_str().into(),
+            decision: decision.as_str().into(),
+            created_at: now_ms(),
+        });
+    }
+}
+#[async_trait::async_trait]
+impl Approver for ApprovalManager {
+    async fn set_event_sender(&self, tx: tokio::sync::mpsc::Sender<AgentEvent>) {
+        *self.event_tx.lock().unwrap() = Some(tx);
+    }
+    async fn clear_event_sender(&self) {
+        // Release the run's event sender so SSE/WS channels can close when
+        // the run ends; holding it would hang streaming responses forever.
+        *self.event_tx.lock().unwrap() = None;
+    }
+    async fn request(&self, req: ApprovalRequest) -> ApprovalDecision {
+        if self.is_session_allowed(&req.tool) {
+            self.record(&req, ApprovalDecision::AllowOnce);
+            return ApprovalDecision::AllowOnce;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending.lock().unwrap().insert(req.id.clone(), tx);
+        self.pending_info
+            .lock()
+            .unwrap()
+            .insert(req.id.clone(), req.clone());
+        let ev = AgentEvent::ApprovalRequested {
+            id: req.id.clone(),
+            tool: req.tool.clone(),
+            arguments: req.arguments.clone(),
+            risk: req.risk.as_str().into(),
+            reason: req.reason.clone(),
+            expires_at: req.expires_at,
+        };
+        let sender = { self.event_tx.lock().unwrap().clone() };
+        if let Some(sender) = sender {
+            let _ = sender.send(ev).await;
+        }
+        let decision =
+            match tokio::time::timeout(std::time::Duration::from_secs(self.timeout_secs), rx).await
+            {
+                Ok(Ok(d)) => d,
+                _ => {
+                    // timeout or dropped sender: purge + fail closed
+                    self.pending.lock().unwrap().remove(&req.id);
+                    self.pending_info.lock().unwrap().remove(&req.id);
+                    self.record(&req, ApprovalDecision::Deny);
+                    return ApprovalDecision::Deny;
+                }
+            };
+        decision
+    }
+}
+
 #[derive(Clone)]
 pub struct ToolContext {
     pub workspace: PathBuf,
@@ -34,6 +297,7 @@ pub struct ToolContext {
     pub approved_tools: HashSet<String>,
     pub timeout_secs: u64,
     pub cancel: CancelToken,
+    pub approver: Option<Arc<dyn Approver>>,
 }
 impl ToolContext {
     pub fn new(workspace: PathBuf) -> Self {
@@ -43,19 +307,77 @@ impl ToolContext {
             approved_tools: HashSet::new(),
             timeout_secs: 120,
             cancel: CancelToken::new(),
+            approver: None,
         }
     }
-    pub fn require_write(&self, tool: &str) -> Result<()> {
+    async fn gate(
+        &self,
+        tool: &str,
+        risk: RiskLevel,
+        reason: String,
+        args_preview: Value,
+    ) -> Result<()> {
+        if self.approved_tools.contains(tool) {
+            return Ok(());
+        }
+        let approver = match &self.approver {
+            Some(a) => a.clone(),
+            None => return Err(CoreError::PermissionDenied(format!("tool '{tool}' requires approval (mode={:?}); approve it in the UI or set workspace_write", self.permission_mode))),
+        };
+        let req = ApprovalRequest {
+            id: zcode_core::new_id(),
+            tool: tool.to_string(),
+            arguments: args_preview,
+            risk,
+            reason,
+            workspace: self.workspace.display().to_string(),
+            expires_at: now_ms() + 120_000,
+        };
+        match approver.request(req).await {
+            ApprovalDecision::AllowOnce | ApprovalDecision::AllowSession => Ok(()),
+            ApprovalDecision::Deny => Err(CoreError::PermissionDenied(format!(
+                "tool '{tool}' was denied by the user"
+            ))),
+        }
+    }
+    pub async fn require_write(&self, tool: &str) -> Result<()> {
+        self.require_write_args(tool, &json!({})).await
+    }
+    pub async fn require_write_args(&self, tool: &str, args: &Value) -> Result<()> {
         if self.approved_tools.contains(tool) {
             return Ok(());
         }
         if self.permission_mode.allows_write() {
             return Ok(());
         }
-        Err(CoreError::PermissionDenied(format!("tool '{tool}' requires write permission (mode={:?}); approve it or set workspace_write", self.permission_mode)))
+        if self.permission_mode == PermissionMode::ReadOnly {
+            return Err(CoreError::PermissionDenied(format!(
+                "tool '{tool}' denied by read_only permission mode"
+            )));
+        }
+        let (risk, reason) = classify_risk(tool, args);
+        self.gate(tool, risk, reason, args.clone()).await
     }
-    pub fn require_bash(&self, tool: &str) -> Result<()> {
-        self.require_write(tool)
+    pub async fn require_bash(&self, tool: &str) -> Result<()> {
+        self.require_bash_args(tool, &json!({})).await
+    }
+    pub async fn require_bash_args(&self, tool: &str, args: &Value) -> Result<()> {
+        if self.approved_tools.contains(tool) {
+            return Ok(());
+        }
+        if self.permission_mode == PermissionMode::Full {
+            return Ok(());
+        }
+        if self.permission_mode == PermissionMode::WorkspaceWrite {
+            return Ok(());
+        }
+        if self.permission_mode == PermissionMode::ReadOnly {
+            return Err(CoreError::PermissionDenied(
+                "bash denied by read_only permission mode".into(),
+            ));
+        }
+        let (risk, reason) = classify_risk(tool, args);
+        self.gate(tool, risk, reason, args.clone()).await
     }
     pub fn require_read(&self) -> Result<()> {
         Ok(())
@@ -191,7 +513,7 @@ simple_tool!(
     ctx,
     {
         ctx.cancel.check()?;
-        ctx.require_write("write_file")?;
+        ctx.require_write_args("write_file", &args).await?;
         let rel = arg_str(&args, "path")?;
         let content = arg_str(&args, "content")?;
         let path = confine_path(&ctx.workspace, &rel)?;
@@ -220,7 +542,7 @@ simple_tool!(
     ctx,
     {
         ctx.cancel.check()?;
-        ctx.require_write("edit_file")?;
+        ctx.require_write_args("edit_file", &args).await?;
         let path = confine_existing(&ctx.workspace, &arg_str(&args, "path")?)?;
         let old = arg_str(&args, "old")?;
         let new = arg_str(&args, "new")?;
@@ -315,7 +637,7 @@ simple_tool!(
 
 simple_tool!(BashTool, "bash", "Run a shell command in the workspace with timeout. Requires write/full permission. On Windows uses cmd; elsewhere sh.",
     obj_schema(json!({"command":{"type":"string"},"timeout_secs":{"type":"integer"}}), &["command"]), args, ctx, {
-        ctx.cancel.check()?; ctx.require_bash("bash")?;
+        ctx.cancel.check()?; ctx.require_bash_args("bash", &args).await?;
         let command = arg_str(&args, "command")?;
         let timeout = args.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(ctx.timeout_secs).min(600);
         let ws = std::fs::canonicalize(&ctx.workspace)?;
@@ -467,6 +789,54 @@ fn grep_walk(dir: &Path, ws: &Path, query: &str, hits: &mut Vec<Value>) {
     }
 }
 
+/// Bridge exposing one MCP tool as a local tool. Name is
+/// `mcp__<server>__<tool>`. Execution requires bash-level permission
+/// (approval in Ask mode) because the code runs outside this process.
+pub struct McpBridgeTool {
+    pub server: String,
+    pub tool_name: String,
+    pub description: String,
+    pub input_schema: Value,
+    pub client: Arc<zcode_mcp::McpClient>,
+}
+#[async_trait::async_trait]
+impl Tool for McpBridgeTool {
+    fn name(&self) -> &str {
+        &self.tool_name
+    }
+    fn description(&self) -> &str {
+        &self.description
+    }
+    fn schema(&self) -> Value {
+        self.input_schema.clone()
+    }
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: format!("mcp__{}__{}", self.server, self.tool_name),
+            description: self.description.clone(),
+            parameters: self.input_schema.clone(),
+        }
+    }
+    async fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value> {
+        ctx.cancel.check()?;
+        ctx.require_bash_args(&format!("mcp__{}__{}", self.server, self.tool_name), &args)
+            .await?;
+        let routed =
+            json!({"__mcp_server": self.server, "__mcp_tool": self.tool_name, "arguments": args});
+        let (server, tool) = (
+            routed["__mcp_server"].as_str().unwrap().to_string(),
+            routed["__mcp_tool"].as_str().unwrap().to_string(),
+        );
+        let arguments = routed["arguments"].clone();
+        match self.client.call_tool(&tool, arguments).await {
+            Ok(result) => Ok(
+                json!({"server": server, "tool": tool, "is_error": result.is_error, "output": result.text()}),
+            ),
+            Err(e) => Err(CoreError::Tool(format!("mcp call failed: {e}"))),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: HashMap<String, Arc<dyn Tool>>,
@@ -476,7 +846,7 @@ impl ToolRegistry {
         Self::default()
     }
     pub fn register(&mut self, t: Arc<dyn Tool>) {
-        self.tools.insert(t.name().to_string(), t);
+        self.tools.insert(t.spec().name, t);
     }
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.get(name).cloned()
@@ -570,5 +940,121 @@ mod tests {
             .await
             .is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn approval_allow_once_and_deny() {
+        use std::sync::Mutex as StdMutex;
+        struct Fake {
+            decision: ApprovalDecision,
+            calls: Arc<StdMutex<usize>>,
+        }
+        #[async_trait::async_trait]
+        impl Approver for Fake {
+            async fn request(&self, _req: ApprovalRequest) -> ApprovalDecision {
+                *self.calls.lock().unwrap() += 1;
+                self.decision
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("zcode-approval-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reg = default_registry();
+        // AllowOnce -> write succeeds
+        let calls = Arc::new(StdMutex::new(0));
+        let mut ctx = ToolContext::new(dir.clone()); // Ask mode
+        ctx.approver = Some(Arc::new(Fake {
+            decision: ApprovalDecision::AllowOnce,
+            calls: calls.clone(),
+        }));
+        reg.execute("write_file", json!({"path":"ok.txt","content":"yes"}), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(*calls.lock().unwrap(), 1);
+        assert!(dir.join("ok.txt").exists());
+        // Deny -> write fails, file absent
+        let mut ctx2 = ToolContext::new(dir.clone());
+        ctx2.approver = Some(Arc::new(Fake {
+            decision: ApprovalDecision::Deny,
+            calls: calls.clone(),
+        }));
+        assert!(reg
+            .execute("write_file", json!({"path":"no.txt","content":"no"}), &ctx2)
+            .await
+            .is_err());
+        assert!(!dir.join("no.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn approval_manager_decide_and_session_allow() {
+        let mgr = Arc::new(ApprovalManager::with_timeout(5));
+        let mgr2 = mgr.clone();
+        let req = ApprovalRequest {
+            id: "req-1".into(),
+            tool: "write_file".into(),
+            arguments: json!({"path": "a.txt"}),
+            risk: RiskLevel::Medium,
+            reason: "test".into(),
+            workspace: ".".into(),
+            expires_at: now_ms() + 5000,
+        };
+        let task = tokio::spawn(async move { mgr2.request(req).await });
+        // wait until pending appears
+        for _ in 0..50 {
+            if !mgr.pending_list().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(mgr.pending_list().len(), 1);
+        assert!(mgr.decide("req-1", ApprovalDecision::AllowSession));
+        assert_eq!(task.await.unwrap(), ApprovalDecision::AllowSession);
+        assert!(mgr.is_session_allowed("write_file"));
+        // stale decide fails closed
+        assert!(!mgr.decide("req-1", ApprovalDecision::AllowOnce));
+        // session-allowed short-circuits
+        let req2 = ApprovalRequest {
+            id: "req-2".into(),
+            ..mgr
+                .pending_list()
+                .first()
+                .cloned()
+                .unwrap_or(ApprovalRequest {
+                    id: "x".into(),
+                    tool: "write_file".into(),
+                    arguments: json!({}),
+                    risk: RiskLevel::Medium,
+                    reason: "t".into(),
+                    workspace: ".".into(),
+                    expires_at: 0,
+                })
+        };
+        assert_eq!(mgr.request(req2).await, ApprovalDecision::AllowOnce);
+    }
+    #[tokio::test]
+    async fn approval_timeout_denies() {
+        let mgr = ApprovalManager::with_timeout(0);
+        let req = ApprovalRequest {
+            id: "req-timeout".into(),
+            tool: "bash".into(),
+            arguments: json!({"command": "echo hi"}),
+            risk: RiskLevel::High,
+            reason: "test".into(),
+            workspace: ".".into(),
+            expires_at: now_ms(),
+        };
+        assert_eq!(mgr.request(req).await, ApprovalDecision::Deny);
+        assert!(mgr.pending_list().is_empty());
+    }
+    #[test]
+    fn risk_classification() {
+        assert_eq!(
+            classify_risk("bash", &json!({"command": "rm -rf /"})).0,
+            RiskLevel::Critical
+        );
+        assert_eq!(
+            classify_risk("bash", &json!({"command": "git push origin main"})).0,
+            RiskLevel::High
+        );
+        assert_eq!(classify_risk("write_file", &json!({})).0, RiskLevel::Medium);
+        assert_eq!(classify_risk("read_file", &json!({})).0, RiskLevel::Low);
     }
 }

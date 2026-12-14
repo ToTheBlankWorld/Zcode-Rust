@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
 import TerminalPanel from "./TerminalPanel";
+import McpPanel from "./McpPanel";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; }
 
@@ -16,6 +17,7 @@ export default function App() {
   const [model, setModel] = useState("mock-1");
   const [usage, setUsage] = useState({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
   const [toolArg, setToolArg] = useState("{}");
+  const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
   const [toolOut, setToolOut] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -69,6 +71,9 @@ export default function App() {
         setMessages((m) => [...m, { role: "tool_call", content: JSON.stringify(e.arguments), toolName: e.name }]);
       } else if (e.type === "tool_result") {
         setMessages((m) => [...m, { role: "tool_result", content: e.output, toolName: e.name, success: e.success }]);
+      } else if (e.type === "approval_requested") {
+        setPendingApprovals((p) => [...p.filter((x) => x.id !== e.id), e]);
+        setMessages((m) => [...m, { role: "approval", content: `${e.tool} (${e.risk}) — ${e.reason}`, toolName: e.tool }]);
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
@@ -76,6 +81,10 @@ export default function App() {
     setBusy(false); void refreshSessions();
   }
   async function cancel() { abortRef.current?.abort(); if (activeId) await api.cancel(activeId).catch(() => {}); setBusy(false); }
+  async function decide(id: string, decision: string) {
+    await api.decideApproval(id, decision).catch(() => {});
+    setPendingApprovals((p) => p.filter((x) => x.id !== id));
+  }
   async function runTool(name: string) {
     try { const args = JSON.parse(toolArg || "{}"); const r = await api.execTool(name, args); setToolOut(JSON.stringify(r, null, 2)); }
     catch (e: any) { setToolOut(String(e?.message ?? e)); }
@@ -110,6 +119,7 @@ export default function App() {
           <textarea value={toolArg} onChange={(e) => setToolArg(e.target.value)} rows={3} aria-label="tool arguments JSON" />
           {toolOut && <pre className="tool-out">{toolOut}</pre>}
         </section>
+        <McpPanel />
         <TerminalPanel />
       </aside>
       <main className="main">
@@ -118,6 +128,18 @@ export default function App() {
             <article key={i} className={`msg ${m.role}`}>
               <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>
               <pre>{m.content}</pre>
+            </article>
+          ))}
+          {pendingApprovals.map((a) => (
+            <article key={a.id} className="msg approval-card">
+              <header>Approval required · {a.tool} · risk: {a.risk}</header>
+              <p>{a.reason}</p>
+              <pre>{JSON.stringify(a.arguments, null, 2)}</pre>
+              <div className="approval-actions">
+                <button onClick={() => void decide(a.id, "allow_once")}>Allow once</button>
+                <button onClick={() => void decide(a.id, "allow_session")}>Allow for session</button>
+                <button className="danger" onClick={() => void decide(a.id, "deny")}>Deny</button>
+              </div>
             </article>
           ))}
           {messages.length === 0 && <p className="muted center">Ask the agent to read, edit, search or run commands in your workspace.</p>}

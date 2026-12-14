@@ -160,6 +160,14 @@ pub enum AgentEvent {
     Done {
         turns: usize,
     },
+    ApprovalRequested {
+        id: String,
+        tool: String,
+        arguments: Value,
+        risk: String,
+        reason: String,
+        expires_at: i64,
+    },
     Error {
         message: String,
     },

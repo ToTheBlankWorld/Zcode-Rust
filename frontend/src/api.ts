@@ -7,6 +7,7 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; name: string; output: string; success: boolean }
   | { type: "usage"; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } }
   | { type: "done"; turns: number }
+  | { type: "approval_requested"; id: string; tool: string; arguments: any; risk: string; reason: string; expires_at: number }
   | { type: "error"; message: string };
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -26,6 +27,8 @@ export const api = {
   saveSettings: (values: Record<string, any>) => req<any>("/api/settings", { method: "PUT", body: JSON.stringify({ values }) }),
   cancel: (id: string) => req<any>(`/api/sessions/${id}/cancel`, { method: "POST" }),
   execTool: (name: string, arguments_: any) => req<any>("/api/tools/execute", { method: "POST", body: JSON.stringify({ name, arguments: arguments_ }) }),
+  pendingApprovals: () => req<any>("/api/approvals/pending"),
+  decideApproval: (id: string, decision: string) => req<any>(`/api/approvals/${id}/decide`, { method: "POST", body: JSON.stringify({ decision }) }),
 };
 
 /** POST chat and stream SSE `agent` events line-by-line. */

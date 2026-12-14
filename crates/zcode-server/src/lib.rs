@@ -15,10 +15,12 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
 use zcode_agent::AgentRuntime;
 use zcode_core::{AgentEvent, AppConfig, Session};
+use zcode_mcp::McpManager;
 use zcode_persistence::Store;
 use zcode_provider::build_provider;
 use zcode_terminal::TerminalManager;
 use zcode_tools::CancelToken;
+use zcode_tools::{ApprovalDecision, ApprovalManager, ApprovalRequest};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -26,6 +28,8 @@ pub struct AppState {
     pub store: Store,
     pub cancels: Arc<Mutex<HashMap<String, CancelToken>>>,
     pub terminals: Arc<TerminalManager>,
+    pub approvals: Arc<ApprovalManager>,
+    pub mcp: Arc<McpManager>,
     pub auth_token: Option<String>,
 }
 impl AppState {
@@ -37,6 +41,8 @@ impl AppState {
             120,
         );
         AgentRuntime::new(self.config.clone(), provider, Some(self.store.clone()))
+            .with_approver(self.approvals.clone())
+            .with_mcp(self.mcp.clone())
     }
     pub fn check_auth(
         &self,
@@ -262,7 +268,8 @@ async fn chat_sse(
     if let Some(m) = &body.model {
         session.model = m.clone();
     }
-    let runtime = st.runtime();
+    let mut runtime = st.runtime();
+    let _ = runtime.refresh_mcp_tools().await;
     let cancel = CancelToken::new();
     st.cancels.lock().await.insert(id.clone(), cancel.clone());
     let (tx, rx) = mpsc::channel::<AgentEvent>(128);
@@ -481,6 +488,213 @@ async fn ws_terminal(
     }
 }
 
+#[derive(Deserialize)]
+pub struct DecideBody {
+    pub decision: String,
+}
+#[derive(Serialize)]
+struct ApprovalView {
+    id: String,
+    tool: String,
+    arguments: Value,
+    risk: String,
+    reason: String,
+    workspace: String,
+    expires_at: i64,
+}
+fn approval_view(r: &ApprovalRequest) -> ApprovalView {
+    ApprovalView {
+        id: r.id.clone(),
+        tool: r.tool.clone(),
+        arguments: r.arguments.clone(),
+        risk: r.risk.as_str().into(),
+        reason: r.reason.clone(),
+        workspace: r.workspace.clone(),
+        expires_at: r.expires_at,
+    }
+}
+async fn list_pending_approvals(State(st): State<AppState>) -> impl IntoResponse {
+    Json(
+        json!({"pending": st.approvals.pending_list().iter().map(approval_view).collect::<Vec<_>>()}),
+    )
+}
+async fn decide_approval(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<DecideBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let Some(decision) = ApprovalDecision::parse(&body.decision) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("invalid decision '{}' (allow_once|allow_session|deny)", body.decision)}))).into_response();
+    };
+    let pending_tool = st
+        .approvals
+        .pending_list()
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(|r| (r.tool.clone(), r.risk.as_str().to_string()));
+    let ok = st.approvals.decide(&id, decision);
+    if ok {
+        if let Some((tool, risk)) = pending_tool {
+            let _ = st
+                .store
+                .record_approval(&id, &tool, &risk, decision.as_str());
+        }
+    }
+    Json(json!({"decided": ok, "id": id, "decision": decision.as_str()})).into_response()
+}
+async fn approval_history(State(st): State<AppState>) -> impl IntoResponse {
+    let stored = st.store.list_approvals(100).unwrap_or_default();
+    let live: Vec<Value> = st.approvals.history().iter().map(|r| json!({"id": r.id, "tool": r.tool, "risk": r.risk, "decision": r.decision, "created_at": r.created_at})).collect();
+    Json(json!({"history": stored, "session_history": live})).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct McpServerBody {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::HashMap<String, String>,
+    #[serde(default = "default_enabled_true")]
+    pub enabled: bool,
+}
+fn default_enabled_true() -> bool {
+    true
+}
+fn mcp_view(cfg: &zcode_mcp::McpServerConfig, connected: bool) -> Value {
+    let env_keys: Vec<String> = cfg.env.keys().cloned().collect();
+    json!({"name": cfg.name, "command": cfg.command, "args": cfg.args, "env_keys": env_keys, "enabled": cfg.enabled, "connected": connected})
+}
+async fn list_mcp_servers(State(st): State<AppState>) -> impl IntoResponse {
+    let mut views = Vec::new();
+    for cfg in st.mcp.configs().await {
+        let connected = st.mcp.is_connected(&cfg.name).await;
+        views.push(mcp_view(&cfg, connected));
+    }
+    Json(json!({"servers": views})).into_response()
+}
+fn persist_mcp_settings(st: &AppState, configs: &[zcode_mcp::McpServerConfig]) {
+    let arr: Vec<Value> = configs.iter().map(|c| json!({"name": c.name, "command": c.command, "args": c.args, "env": c.env, "enabled": c.enabled})).collect();
+    let _ = st.store.set_setting("mcp_servers", &Value::Array(arr));
+}
+async fn upsert_mcp_server(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<McpServerBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let cfg = zcode_mcp::McpServerConfig {
+        name: body.name.clone(),
+        command: body.command.clone(),
+        args: body.args.clone(),
+        env: body.env.clone(),
+        enabled: body.enabled,
+        cwd: None,
+    };
+    match st.mcp.upsert_config(cfg).await {
+        Ok(()) => {
+            persist_mcp_settings(&st, &st.mcp.configs().await);
+            Json(json!({"saved": body.name})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+async fn delete_mcp_server(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let removed = st.mcp.remove_config(&name).await;
+    persist_mcp_settings(&st, &st.mcp.configs().await);
+    Json(json!({"removed": removed})).into_response()
+}
+#[derive(Deserialize)]
+pub struct McpEnabledBody {
+    pub enabled: bool,
+}
+async fn set_mcp_enabled(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<McpEnabledBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ok = st.mcp.set_enabled(&name, body.enabled).await;
+    if !body.enabled {
+        st.mcp.disconnect(&name).await;
+    }
+    persist_mcp_settings(&st, &st.mcp.configs().await);
+    Json(json!({"updated": ok})).into_response()
+}
+async fn disconnect_mcp_server(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    Json(json!({"disconnected": st.mcp.disconnect(&name).await})).into_response()
+}
+async fn list_mcp_tools(State(st): State<AppState>, Path(name): Path<String>) -> impl IntoResponse {
+    match st.mcp.client(&name).await {
+        Ok(c) => match c.list_tools().await {
+            Ok(tools) => {
+                Json(json!({"server": name, "tools": tools, "server_info": c.server_info().await}))
+                    .into_response()
+            }
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": e.to_string()})),
+            )
+                .into_response(),
+        },
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+async fn discover_mcp(State(st): State<AppState>) -> impl IntoResponse {
+    let (tools, errors) = st.mcp.discover_all().await;
+    Json(json!({"tools": tools, "diagnostics": errors})).into_response()
+}
+async fn ping_mcp_server(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    match st.mcp.client(&name).await {
+        Ok(c) => match c.ping().await {
+            Ok(()) => {
+                Json(json!({"ok": true, "stderr_tail": c.stderr_tail().await})).into_response()
+            }
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": e.to_string()})),
+            )
+                .into_response(),
+        },
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/health", get(health))
@@ -492,6 +706,25 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/sessions/:id/cancel", post(cancel_session))
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
+        .route(
+            "/api/mcp/servers",
+            get(list_mcp_servers).post(upsert_mcp_server),
+        )
+        .route(
+            "/api/mcp/servers/:name",
+            axum::routing::delete(delete_mcp_server),
+        )
+        .route("/api/mcp/servers/:name/enabled", post(set_mcp_enabled))
+        .route(
+            "/api/mcp/servers/:name/disconnect",
+            post(disconnect_mcp_server),
+        )
+        .route("/api/mcp/servers/:name/tools", get(list_mcp_tools))
+        .route("/api/mcp/servers/:name/ping", post(ping_mcp_server))
+        .route("/api/mcp/discover", get(discover_mcp))
+        .route("/api/approvals/pending", get(list_pending_approvals))
+        .route("/api/approvals/history", get(approval_history))
+        .route("/api/approvals/:id/decide", post(decide_approval))
         .route("/api/terminals", get(list_terminals).post(create_terminal))
         .route("/api/terminals/:id", axum::routing::delete(kill_terminal))
         .route("/api/terminals/:id/input", post(terminal_input))
@@ -519,12 +752,38 @@ pub async fn serve(
     let token = std::env::var("ZCODE_RUST_TOKEN")
         .ok()
         .filter(|s| !s.is_empty());
+    let mcp = Arc::new(McpManager::new(30));
+    {
+        let mut dirs = vec![config.workspace.clone(), config.data_dir.clone()];
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(std::path::PathBuf::from(home));
+        }
+        #[cfg(windows)]
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            dirs.push(std::path::PathBuf::from(profile));
+        }
+        let mut found = zcode_mcp::load_configs_from_dirs(&dirs);
+        if let Ok(Some(saved)) = store.get_setting("mcp_servers") {
+            let saved_cfgs: Vec<zcode_mcp::McpServerConfig> =
+                serde_json::from_value(saved).unwrap_or_default();
+            for c in saved_cfgs {
+                if !found.iter().any(|f| f.name == c.name) {
+                    found.push(c);
+                }
+            }
+        }
+        for cfg in found {
+            let _ = mcp.upsert_config(cfg).await;
+        }
+    }
     let workspace = config.workspace.clone();
     let state = AppState {
         config,
         store,
         cancels: Arc::new(Mutex::new(HashMap::new())),
         terminals: Arc::new(TerminalManager::new(workspace)),
+        approvals: Arc::new(ApprovalManager::default()),
+        mcp,
         auth_token: token,
     };
     let app = router(state, static_dir);
@@ -549,6 +808,8 @@ mod tests {
             store,
             cancels: Arc::new(Mutex::new(Default::default())),
             terminals: Arc::new(TerminalManager::new(cfg.workspace.clone())),
+            approvals: Arc::new(ApprovalManager::default()),
+            mcp: Arc::new(McpManager::new(30)),
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

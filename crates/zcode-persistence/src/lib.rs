@@ -44,11 +44,47 @@ impl Store {
         if version < 1 {
             c.execute_batch("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);").map_err(|e| CoreError::Storage(e.to_string()))?;
+CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);")
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
             c.execute("PRAGMA user_version = 1", [])
                 .map_err(|e| CoreError::Storage(e.to_string()))?;
         }
+        if version < 2 {
+            c.execute_batch("CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, tool TEXT NOT NULL, risk TEXT NOT NULL, decision TEXT NOT NULL, created_at INTEGER NOT NULL);")
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
+            c.execute("PRAGMA user_version = 2", [])
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
+        }
         Ok(())
+    }
+    pub fn record_approval(&self, id: &str, tool: &str, risk: &str, decision: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT OR REPLACE INTO approvals(id,tool,risk,decision,created_at) VALUES(?1,?2,?3,?4,?5)", params![id, tool, risk, decision, now_ms()])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+    pub fn list_approvals(&self, limit: usize) -> Result<Vec<Value>> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c.prepare("SELECT id,tool,risk,decision,created_at FROM approvals ORDER BY created_at DESC LIMIT ?1")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let iter = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in iter {
+            let (id, tool, risk, decision, created_at) =
+                row.map_err(|e| CoreError::Storage(e.to_string()))?;
+            out.push(serde_json::json!({"id": id, "tool": tool, "risk": risk, "decision": decision, "created_at": created_at}));
+        }
+        Ok(out)
     }
     pub fn save_session(&self, s: &Session) -> Result<()> {
         let payload = serde_json::to_string(s)?;
@@ -141,5 +177,12 @@ mod tests {
             serde_json::json!("openai")
         );
         assert!(s.delete_session(&sess.id).unwrap());
+        // approvals history (schema v2)
+        s.record_approval("a1", "write_file", "medium", "allow_once")
+            .unwrap();
+        let approvals = s.list_approvals(10).unwrap();
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(approvals[0]["tool"], "write_file");
+        assert_eq!(approvals[0]["decision"], "allow_once");
     }
 }

@@ -14,4 +14,5 @@ async-trait.workspace = true
 zcode-core = { path = "../zcode-core" }
 zcode-provider = { path = "../zcode-provider" }
 zcode-tools = { path = "../zcode-tools" }
+zcode-mcp = { path = "../zcode-mcp" }
 zcode-persistence = { path = "../zcode-persistence" }

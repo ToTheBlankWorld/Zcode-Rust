@@ -27,3 +27,7 @@ label { display: block; font-size: 12px; color: #8b949e; margin: 6px 0; } label 
 .terminal-panel .term-host { height: 220px; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; margin-top: 8px; }
 .terminal-panel .term-actions { display: flex; gap: 8px; margin-bottom: 6px; }
 .terminal-panel .term-actions button { padding: 5px 10px; font-size: 12px; }
+
+.msg.approval-card { background: #2a1e08; border-color: #9e6a03; }
+.approval-actions { display: flex; gap: 8px; margin-top: 8px; }
+.approval-actions .danger { background: #b62324; }

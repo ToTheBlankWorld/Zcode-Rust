@@ -110,6 +110,7 @@ async fn run_prompt(rt: &AgentRuntime, session: &mut Session, text: &str) -> any
                 ),
                 AgentEvent::Done { .. } => println!(),
                 AgentEvent::Error { message } => println!("\n[error] {message}"),
+                AgentEvent::ApprovalRequested { tool, risk, .. } => println!("\n[approval] {tool} ({risk}) — auto-denied in CLI; use the web/desktop UI or --permission-mode workspace_write"),
             }
         }
     });

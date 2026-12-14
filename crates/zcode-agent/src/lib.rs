@@ -5,7 +5,7 @@ use tracing::info;
 use zcode_core::{AgentEvent, AppConfig, CoreError, Message, Session, Usage};
 use zcode_persistence::Store;
 use zcode_provider::{ChatRequest, ModelProvider, StreamChunk};
-use zcode_tools::{default_registry, CancelToken, ToolContext, ToolRegistry};
+use zcode_tools::{default_registry, Approver, CancelToken, ToolContext, ToolRegistry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -25,6 +25,8 @@ pub struct AgentRuntime {
     pub tools: ToolRegistry,
     pub store: Option<Store>,
     pub approved_tools: std::collections::HashSet<String>,
+    pub approver: Option<Arc<dyn Approver>>,
+    pub mcp: Option<Arc<zcode_mcp::McpManager>>,
 }
 impl AgentRuntime {
     pub fn new(config: AppConfig, provider: Arc<dyn ModelProvider>, store: Option<Store>) -> Self {
@@ -34,7 +36,41 @@ impl AgentRuntime {
             tools: default_registry(),
             store,
             approved_tools: Default::default(),
+            approver: None,
+            mcp: None,
         }
+    }
+    pub fn with_approver(mut self, approver: Arc<dyn Approver>) -> Self {
+        self.approver = Some(approver);
+        self
+    }
+    pub fn with_mcp(mut self, mcp: Arc<zcode_mcp::McpManager>) -> Self {
+        self.mcp = Some(mcp);
+        self
+    }
+    /// Discover tools from all enabled MCP servers and register them.
+    /// Returns (registered_count, diagnostics).
+    pub async fn refresh_mcp_tools(&mut self) -> (usize, Vec<String>) {
+        let Some(mgr) = self.mcp.clone() else {
+            return (0, vec![]);
+        };
+        let (defs, errors) = mgr.discover_all().await;
+        let mut count = 0;
+        for def in defs {
+            let Ok(client) = mgr.client(&def.server).await else {
+                continue;
+            };
+            self.tools
+                .register(std::sync::Arc::new(zcode_tools::McpBridgeTool {
+                    server: def.server.clone(),
+                    tool_name: def.name.clone(),
+                    description: def.description.clone(),
+                    input_schema: def.input_schema.clone(),
+                    client,
+                }));
+            count += 1;
+        }
+        (count, errors)
     }
     pub fn system_prompt(&self, workspace: &str) -> String {
         format!("You are Zcode-Rust, a coding agent working in workspace: {workspace}\nUse the available tools to read and modify files, run commands, and inspect git state. Prefer small, verifiable edits. Never invent file contents; read files before editing them. When a tool result is provided, continue from it instead of repeating the call.")
@@ -44,6 +80,7 @@ impl AgentRuntime {
         ctx.permission_mode = self.config.permission_mode;
         ctx.timeout_secs = self.config.tool_timeout_secs;
         ctx.approved_tools = self.approved_tools.clone();
+        ctx.approver = self.approver.clone();
         ctx
     }
     #[allow(unused_assignments)]
@@ -54,6 +91,9 @@ impl AgentRuntime {
         cancel: CancelToken,
         events: mpsc::Sender<AgentEvent>,
     ) -> Result<usize, CoreError> {
+        if let Some(a) = &self.approver {
+            a.set_event_sender(events.clone()).await;
+        }
         let _ = events.try_send(AgentEvent::TextDelta {
             text: String::new(),
         }); // keep channel established semantics simple (no-op filtered by UIs)
@@ -120,6 +160,9 @@ impl AgentRuntime {
                         })
                         .await;
                     phase = Phase::Failed;
+                    if let Some(a) = &self.approver {
+                        a.clear_event_sender().await;
+                    }
                     return Err(CoreError::Provider(e.to_string()));
                 }
             };
@@ -187,6 +230,9 @@ impl AgentRuntime {
                 break;
             }
             info!(turns, "agent loop continuing after tool results");
+        }
+        if let Some(a) = &self.approver {
+            a.clear_event_sender().await;
         }
         if phase == Phase::Cancelled {
             let _ = events
@@ -283,6 +329,51 @@ mod tests {
             .await
             .unwrap();
         assert!(!dir.join("x.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn approval_event_allows_write_in_ask_mode() {
+        use zcode_tools::{ApprovalDecision, ApprovalManager};
+        let dir = std::env::temp_dir().join(format!("zcode-agent-approve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AppConfig::new(dir.clone()); // Ask mode
+        let provider = std::sync::Arc::new(MockProvider::with_script(vec![
+            ScriptedResponse::tool(ToolCall::new(
+                "write_file",
+                json!({"path":"approved.txt","content":"via approval"}),
+            )),
+            ScriptedResponse::text("Done after approval."),
+        ]));
+        let mgr = std::sync::Arc::new(ApprovalManager::with_timeout(10));
+        let rt = AgentRuntime::new(cfg, provider, None).with_approver(mgr.clone());
+        let mut sess = Session::new(dir.to_string_lossy().to_string(), "mock-1");
+        let (tx, mut rx) = mpsc::channel::<AgentEvent>(64);
+        let mgr2 = mgr.clone();
+        let decider = tokio::spawn(async move {
+            let mut saw_approval = false;
+            while let Some(ev) = rx.recv().await {
+                if let AgentEvent::ApprovalRequested { id, tool, .. } = &ev {
+                    assert_eq!(tool, "write_file");
+                    saw_approval = true;
+                    assert!(mgr2.decide(id, ApprovalDecision::AllowOnce));
+                }
+                if matches!(ev, AgentEvent::Done { .. }) {
+                    break;
+                }
+            }
+            saw_approval
+        });
+        rt.run_turn(&mut sess, "write approved.txt", CancelToken::new(), tx)
+            .await
+            .unwrap();
+        assert!(
+            decider.await.unwrap(),
+            "approval event should have been emitted"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("approved.txt")).unwrap(),
+            "via approval"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

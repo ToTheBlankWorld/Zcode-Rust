@@ -1,9 +1,10 @@
 # UI Parity Report
 
-Screenshots compared at matched window sizes (original 1936×1096 capture vs
-Zcode-Rust installed build 1296×839; browser capture 1600×1000). Original
-capture kept outside the repo (shows the user's own project names);
-measurements below are from it plus `DESIGN.md`/`styles.css` tokens.
+Screenshots compared at the **same 1936×1096 window size** (original
+capture vs Zcode-Rust installed build resized to 1936×1096;
+`screenshots/01-main-window.png`). Original capture kept outside the repo
+(shows the user's own project names); measurements below are from it plus
+`DESIGN.md`/`styles.css` tokens, re-measured after the Rust-accent pass.
 
 ## What was changed in this pass (largest discrepancies first)
 1. **Layout**: was a 340px sidebar stacking every panel. Now: 288px nav
@@ -36,6 +37,21 @@ real panes, session select/rename/delete hit the API, permission select
 persists and changes engine behavior, model input drives the session
 model, terminal pane starts a real cmd.exe session, theme toggle persists
 across restarts via localStorage).
+
+## Measured comparison at 1936×1096 (after Rust-accent pass)
+
+| Element | Original | Zcode-Rust | Verdict |
+|---|---|---|---|
+| Page bg / sidebar / panel | neutral-900 `#171717` / neutral-950 `#0a0a0a` | identical tokens | ✅ exact |
+| Borders | neutral-50 @10% | `rgba(250,250,250,.10)` | ✅ exact |
+| Sidebar width | ~280px panel | 280px panel | ✅ |
+| Shell inset/gap | ~10px page inset, rounded panels | 10px padding/gap, 12px radius | ✅ |
+| Base font | `--ui-font-size: 14px` (text-ui-base) | 14px (`--ui-font-size`) | ✅ |
+| Composer width | ~680px centered | 680px max-width centered | ✅ |
+| Greeting | ~30px semibold centered | 30px/650 centered | ✅ |
+| Logo | white Z glyph | **white Z on black** (user-requested variant) | intentional deviation |
+| Send button | white circle, black arrow | **Rust orange `#F74C00` circle, white arrow** (user-requested) | intentional deviation |
+| Accents/selection/focus | sky brand | Rust orange `#F74C00` (selection, focus ring, active indicators) | intentional deviation |
 
 ## Remaining differences (honest)
 - No Automations/Plugin-Marketplace nav entries (Plugins tab instead);

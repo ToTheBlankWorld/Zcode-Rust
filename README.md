@@ -8,7 +8,9 @@ implemented in Rust (Tauri 2 + React frontend over a shared Rust core).
 **Live-verified end to end**: installed Windows build, connected to a real
 model (OpenRouter `meta/muse-ember-1.1:free`), real tool calls, edits,
 test runs, approvals, and cancellation — see
-[docs/LIVE_MODEL_TESTS.md](docs/LIVE_MODEL_TESTS.md).
+[docs/LIVE_MODEL_TESTS.md](docs/LIVE_MODEL_TESTS.md). The UI mirrors the
+original ZCode layout/palette at matched window sizes, with Rust-orange
+accents and a white-on-black Z mark (see `docs/UI_PARITY_REPORT.md`).
 
 > Release status: **v0.1.0-rc3** (unsigned installer; stable requires the
 > owner's signing certificate — see [docs/RELEASE_ACCEPTANCE.md](docs/RELEASE_ACCEPTANCE.md)).

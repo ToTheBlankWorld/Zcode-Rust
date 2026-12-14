@@ -630,6 +630,40 @@ mod tests {
         client.shutdown().await;
         let _ = std::fs::remove_file(&script);
     }
+    #[tokio::test]
+    async fn manager_discover_call_disconnect() {
+        let script =
+            std::env::temp_dir().join(format!("zcode-fake-mcp-mgr-{}.py", std::process::id()));
+        std::fs::write(&script, FAKE_MCP_PY).unwrap();
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let mgr = McpManager::new(10);
+        mgr.upsert_config(McpServerConfig {
+            name: "fake".into(),
+            command: python.into(),
+            args: vec![script.to_string_lossy().to_string()],
+            env: Default::default(),
+            enabled: true,
+            cwd: None,
+        })
+        .await
+        .unwrap();
+        let (tools, errors) = mgr.discover_all().await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tools.len(), 2);
+        let result = mgr
+            .call("fake", "add", json!({"a": 2, "b": 3}))
+            .await
+            .unwrap();
+        assert!(result.text().contains("5"));
+        assert!(mgr.is_connected("fake").await);
+        assert!(mgr.disconnect("fake").await);
+        assert!(!mgr.is_connected("fake").await);
+        // disabled server is skipped by discovery
+        mgr.set_enabled("fake", false).await;
+        let (tools2, _errors2) = mgr.discover_all().await;
+        assert!(tools2.is_empty());
+        let _ = std::fs::remove_file(&script);
+    }
     pub const FAKE_MCP_PY: &str = r#"
 import sys, json
 def send(obj):

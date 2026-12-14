@@ -14,7 +14,14 @@ async-trait.workspace = true
 zcode-core = { path = "../zcode-core" }
 zcode-provider = { path = "../zcode-provider" }
 zcode-tools = { path = "../zcode-tools" }
+zcode-persistence = { path = "../zcode-persistence" }
 zcode-mcp = { path = "../zcode-mcp" }
 zcode-extensions = { path = "../zcode-extensions" }
 futures-util.workspace = true
+
+[dev-dependencies]
+zcode-core = { path = "../zcode-core" }
+zcode-provider = { path = "../zcode-provider" }
+zcode-tools = { path = "../zcode-tools" }
 zcode-persistence = { path = "../zcode-persistence" }
+serde_json.workspace = true

@@ -300,6 +300,21 @@ mod tests {
         assert!(!mgr.is_alive(&info.id));
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[tokio::test]
+    async fn resize_and_cleanup() {
+        let dir = std::env::temp_dir().join(format!("zcode-pty-resize-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = TerminalManager::new(dir.clone());
+        let info = mgr.create(Some(&dir), 80, 24).unwrap();
+        mgr.resize(&info.id, 120, 40).unwrap();
+        mgr.resize(&info.id, 0, 0).unwrap(); // clamped, must not panic
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(mgr.is_alive(&info.id));
+        assert!(mgr.kill(&info.id).unwrap());
+        assert!(!mgr.is_alive(&info.id));
+        assert!(mgr.list().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn cwd_escape_rejected() {
         let dir = std::env::temp_dir().join(format!("zcode-pty-confine-{}", std::process::id()));

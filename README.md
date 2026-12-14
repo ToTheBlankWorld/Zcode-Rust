@@ -18,6 +18,10 @@
 </p>
 
 <p align="center">
+  🌐 <a href="https://totheblankworld.github.io/Zcode-Rust/"><strong>totheblankworld.github.io/Zcode-Rust</strong></a>
+</p>
+
+<p align="center">
   🤖 Agent runtime &nbsp;·&nbsp; 🔌 OpenRouter live-verified &nbsp;·&nbsp; 🛠️ Real tool calling<br/>
   🖥️ Tauri desktop &nbsp;·&nbsp; 🔐 OS-keyring credentials &nbsp;·&nbsp; ✅ 61 tests passing
 </p>

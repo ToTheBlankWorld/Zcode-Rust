@@ -345,6 +345,7 @@ export default function App() {
           <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> <span className="nav-label">Plugins &amp; skills</span></button>
           <button className={`nav-item ${paneTab === "mcp" ? "active" : ""}`} onClick={() => openPane("mcp")}><IconWrench /> <span className="nav-label">MCP servers</span></button>
           <button className={`nav-item ${paneTab === "terminal" ? "active" : ""}`} onClick={() => openPane("terminal")}><IconTerminal /> <span className="nav-label">Terminal</span></button>
+          <button className="nav-item" onClick={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}><IconCommand /> <span className="nav-label">Command palette</span> <kbd>Ctrl+K</kbd></button>
         </nav>
         <div className="task-head">
           <span>Tasks</span>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
+import { api, ensureDesktopBackend, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
 import TerminalPanel from "./TerminalPanel";
 import McpPanel from "./McpPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
@@ -29,7 +29,15 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const h = await api.health();
+        await ensureDesktopBackend();
+        // Backend (embedded in desktop, or `zcode-rust serve`) may take a
+        // moment to bind; retry health a few times before giving up.
+        let h: any = null;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          try { h = await api.health(); break; }
+          catch { await new Promise((r) => setTimeout(r, 500)); }
+        }
+        if (!h) throw new Error("server unreachable");
         setStatus(`server ${h.status} · v${h.version}`);
         const cfg = await api.config();
         setProvider(String(cfg.config?.provider ?? "mock")); setModel(String(cfg.config?.model ?? "mock-1"));

@@ -11,6 +11,17 @@ export type AgentEvent =
   | { type: "context_compacted"; omitted: number }
   | { type: "error"; message: string };
 
+declare global { interface Window { __TAURI__?: any; __TAURI_INTERNALS__?: any; } }
+
+/** When running inside the Tauri shell, ask it to start the embedded
+ *  backend (idempotent; the shell also auto-starts it on setup). */
+export async function ensureDesktopBackend(): Promise<void> {
+  const invoke = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke === "function") {
+    try { await invoke("start_backend", { workspace: "", port: 3030 }); } catch { /* backend may already run */ }
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);

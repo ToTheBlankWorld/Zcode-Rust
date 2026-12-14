@@ -187,6 +187,49 @@ fn make_config(cli: &Cli) -> AppConfig {
     };
     cfg
 }
+/// Parse a REPL approval answer. Anything unrecognized denies (fail-closed).
+pub fn parse_decision_input(input: &str) -> zcode_tools::ApprovalDecision {
+    use zcode_tools::ApprovalDecision;
+    match input.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" | "once" | "allow" | "o" => ApprovalDecision::AllowOnce,
+        "a" | "session" | "allow-session" | "always" => ApprovalDecision::AllowSession,
+        _ => ApprovalDecision::Deny,
+    }
+}
+
+/// Interactive stdin approver for the REPL/one-shot CLI. When stdin is not
+/// a terminal it denies immediately (non-interactive must fail closed).
+pub struct StdinApprover;
+#[async_trait::async_trait]
+impl zcode_tools::Approver for StdinApprover {
+    async fn request(&self, req: zcode_tools::ApprovalRequest) -> zcode_tools::ApprovalDecision {
+        use std::io::IsTerminal;
+        if !std::io::stdin().is_terminal() {
+            return zcode_tools::ApprovalDecision::Deny;
+        }
+        println!(
+            "\n[approval] tool={} risk={} reason={} expires={}",
+            req.tool,
+            req.risk.as_str(),
+            req.reason,
+            req.expires_at
+        );
+        println!(
+            "[approval] arguments: {}",
+            serde_json::to_string_pretty(&req.arguments).unwrap_or_default()
+        );
+        print!("[approval] allow once (y) / allow for session (a) / deny (n, default): ");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        match std::io::stdin().lock().read_line(&mut line) {
+            Ok(0) => zcode_tools::ApprovalDecision::Deny, // EOF
+            Ok(_) => parse_decision_input(&line),
+            Err(_) => zcode_tools::ApprovalDecision::Deny,
+        }
+    }
+}
+
 fn runtime(cfg: &AppConfig) -> AgentRuntime {
     let store = Store::open(&cfg.db_path()).ok();
     AgentRuntime::new(
@@ -194,6 +237,7 @@ fn runtime(cfg: &AppConfig) -> AgentRuntime {
         build_provider(cfg.provider, &cfg.base_url, cfg.api_key(), 120),
         store,
     )
+    .with_approver(std::sync::Arc::new(StdinApprover))
 }
 async fn run_prompt(rt: &AgentRuntime, session: &mut Session, text: &str) -> anyhow::Result<()> {
     let (etx, mut erx) = mpsc::channel::<AgentEvent>(128);
@@ -338,7 +382,12 @@ async fn main() -> anyhow::Result<()> {
             println!("wrote {}", cfg.data_dir.join("config.json").display());
         }
         Some(Cmd::Tui { session }) => {
-            let rt = std::sync::Arc::new(runtime(&cfg));
+            let (approval_tx, approval_rx) = tokio::sync::mpsc::channel(16);
+            let mut rt_mut = runtime(&cfg);
+            rt_mut.approver = Some(std::sync::Arc::new(tui::ChannelApprover {
+                tx: approval_tx,
+            }));
+            let rt = std::sync::Arc::new(rt_mut);
             let sess = if let Some(id) = session {
                 rt.store
                     .as_ref()
@@ -355,9 +404,12 @@ async fn main() -> anyhow::Result<()> {
                     cfg.model.clone(),
                 )
             };
-            tui::run_tui(rt.clone(), sess, move |rt2, s2| async move {
-                chat_loop(&rt2, s2).await
-            })
+            tui::run_tui(
+                rt.clone(),
+                sess,
+                move |rt2, s2| async move { chat_loop(&rt2, s2).await },
+                approval_rx,
+            )
             .await?;
         }
         Some(Cmd::Chat { session }) => {
@@ -394,4 +446,23 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod approval_parse_tests {
+    use super::parse_decision_input;
+    use zcode_tools::ApprovalDecision;
+    #[test]
+    fn parse_variants_fail_closed() {
+        assert_eq!(parse_decision_input("y"), ApprovalDecision::AllowOnce);
+        assert_eq!(parse_decision_input(" YES "), ApprovalDecision::AllowOnce);
+        assert_eq!(parse_decision_input("a"), ApprovalDecision::AllowSession);
+        assert_eq!(
+            parse_decision_input("session"),
+            ApprovalDecision::AllowSession
+        );
+        assert_eq!(parse_decision_input("n"), ApprovalDecision::Deny);
+        assert_eq!(parse_decision_input(""), ApprovalDecision::Deny);
+        assert_eq!(parse_decision_input("garbage"), ApprovalDecision::Deny);
+    }
 }

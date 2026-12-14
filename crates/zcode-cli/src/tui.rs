@@ -17,7 +17,33 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use zcode_agent::AgentRuntime;
 use zcode_core::{AgentEvent, Session};
-use zcode_tools::CancelToken;
+use zcode_tools::{ApprovalDecision, ApprovalRequest, Approver, CancelToken};
+
+/// Bridges agent approval requests to the TUI loop (y/a/n keypresses).
+pub struct ChannelApprover {
+    pub tx: mpsc::Sender<(
+        ApprovalRequest,
+        tokio::sync::oneshot::Sender<ApprovalDecision>,
+    )>,
+}
+#[async_trait::async_trait]
+impl Approver for ChannelApprover {
+    async fn request(&self, req: ApprovalRequest) -> ApprovalDecision {
+        let (rx_tx, rx) = tokio::sync::oneshot::channel();
+        if self.tx.send((req, rx_tx)).await.is_err() {
+            return ApprovalDecision::Deny;
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(120), rx).await {
+            Ok(Ok(d)) => d,
+            _ => ApprovalDecision::Deny,
+        }
+    }
+}
+
+pub type ApprovalChannel = mpsc::Receiver<(
+    ApprovalRequest,
+    tokio::sync::oneshot::Sender<ApprovalDecision>,
+)>;
 
 #[derive(Debug, PartialEq)]
 pub enum TuiAction {
@@ -29,7 +55,6 @@ pub enum TuiAction {
     Clear,
 }
 
-#[derive(Clone)]
 pub struct TuiState {
     pub messages: Vec<(String, String)>, // (role, content)
     pub input: String,
@@ -37,6 +62,8 @@ pub struct TuiState {
     pub model: String,
     pub permission_mode: String,
     pub busy: bool,
+    /// Pending approval awaiting a y/a/n keypress: (summary, responder).
+    pub pending_approval: Option<(String, tokio::sync::oneshot::Sender<ApprovalDecision>)>,
 }
 impl TuiState {
     pub fn new(model: String, permission_mode: String) -> Self {
@@ -47,9 +74,25 @@ impl TuiState {
             model,
             permission_mode,
             busy: false,
+            pending_approval: None,
         }
     }
     pub fn handle_key(&mut self, key: KeyEvent) -> TuiAction {
+        if self.pending_approval.is_some() && !key.modifiers.contains(KeyModifiers::CONTROL) {
+            let decision = match key.code {
+                KeyCode::Char('y') => Some(ApprovalDecision::AllowOnce),
+                KeyCode::Char('a') => Some(ApprovalDecision::AllowSession),
+                KeyCode::Char('n') | KeyCode::Esc => Some(ApprovalDecision::Deny),
+                _ => None,
+            };
+            if let Some(d) = decision {
+                if let Some((_, tx)) = self.pending_approval.take() {
+                    let _ = tx.send(d);
+                }
+                self.status = format!("approval: {}", d.as_str());
+            }
+            return TuiAction::None;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return match key.code {
                 KeyCode::Char('c') => TuiAction::Quit,
@@ -150,6 +193,7 @@ pub async fn run_tui<F, Fut>(
     rt: Arc<AgentRuntime>,
     initial: Session,
     fallback: F,
+    mut approval_rx: ApprovalChannel,
 ) -> anyhow::Result<()>
 where
     F: FnOnce(Arc<AgentRuntime>, Session) -> Fut,
@@ -170,7 +214,16 @@ where
     stdout.execute(EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
-    let result = tui_loop(&mut terminal, &rt, &session, &mut state, &ev_tx, &mut ev_rx).await;
+    let result = tui_loop(
+        &mut terminal,
+        &rt,
+        &session,
+        &mut state,
+        &ev_tx,
+        &mut ev_rx,
+        &mut approval_rx,
+    )
+    .await;
     // Always restore the terminal, even on error.
     let _ = disable_raw_mode();
     let _ = terminal.show_cursor();
@@ -185,6 +238,7 @@ async fn tui_loop(
     state: &mut TuiState,
     ev_tx: &mpsc::Sender<AgentEvent>,
     ev_rx: &mut mpsc::Receiver<AgentEvent>,
+    approval_rx: &mut ApprovalChannel,
 ) -> anyhow::Result<()> {
     let mut session_ids: Vec<String> = Vec::new();
     if let Some(store) = &rt.store {
@@ -236,6 +290,14 @@ async fn tui_loop(
         })?;
         while let Ok(ev) = ev_rx.try_recv() {
             state.on_event(&ev);
+        }
+        while let Ok((req, responder)) = approval_rx.try_recv() {
+            let summary = format!("{} ({}) — {}", req.tool, req.risk.as_str(), req.reason);
+            state.status = format!("approval needed: {summary} [y/a/n]");
+            state
+                .messages
+                .push(("approval".into(), format!("approval requested: {summary}")));
+            state.pending_approval = Some((summary, responder));
         }
         if event::poll(std::time::Duration::from_millis(50))? {
             if let Event::Key(key) = event::read()? {
@@ -367,5 +429,23 @@ mod tests {
             expires_at: 0,
         });
         assert!(s.status.contains("approval"));
+    }
+
+    #[test]
+    fn pending_approval_keys_resolve() {
+        let mut s = TuiState::new("m".into(), "Ask".into());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        s.pending_approval = Some(("bash (high)".into(), tx));
+        // unrelated key does not resolve
+        s.handle_key(key(KeyCode::Char('x')));
+        assert!(s.pending_approval.is_some());
+        s.handle_key(key(KeyCode::Char('a')));
+        assert!(s.pending_approval.is_none());
+        assert_eq!(rx.blocking_recv(), Ok(ApprovalDecision::AllowSession));
+        // deny via Esc
+        let (tx2, rx2) = tokio::sync::oneshot::channel();
+        s.pending_approval = Some(("write_file (medium)".into(), tx2));
+        s.handle_key(key(KeyCode::Esc));
+        assert_eq!(rx2.blocking_recv(), Ok(ApprovalDecision::Deny));
     }
 }

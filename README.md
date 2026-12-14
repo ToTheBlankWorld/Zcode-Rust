@@ -1,157 +1,177 @@
-# Zcode-Rust
+<p align="center">
+  <img src="apps/desktop/src-tauri/icons/icon.png" width="128" alt="Zcode-Rust icon" />
+</p>
 
-A Rust-native AI coding workspace — a clean-room reimplementation of the
-original [ZCode](https://github.com/zai-org/ZCode) application with the agent
-runtime, model providers, tools, persistence, server, and desktop shell
-implemented in Rust (Tauri 2 + React frontend over a shared Rust core).
+<h1 align="center">🦀 Zcode-Rust</h1>
 
-**Live-verified end to end**: installed Windows build, connected to a real
-model (OpenRouter `meta/muse-ember-1.1:free`), real tool calls, edits,
-test runs, approvals, and cancellation — see
-[docs/LIVE_MODEL_TESTS.md](docs/LIVE_MODEL_TESTS.md). The UI mirrors the
-original ZCode layout/palette at matched window sizes, with Rust-orange
-accents and a white-on-black Z mark (see `docs/UI_PARITY_REPORT.md`).
+<p align="center">
+  <strong>A Rust-native AI coding workspace</strong><br/>
+  The original ZCode experience — re-engineered in Rust.
+</p>
 
-> Release status: **v0.1.0-rc3** (unsigned installer; stable requires the
-> owner's signing certificate — see [docs/RELEASE_ACCEPTANCE.md](docs/RELEASE_ACCEPTANCE.md)).
+<p align="center">
+  <a href="https://github.com/ToTheBlankWorld/Zcode-Rust/actions/workflows/ci.yml"><img src="https://github.com/ToTheBlankWorld/Zcode-Rust/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
+  <img src="https://img.shields.io/badge/Rust-stable-orange" alt="Rust" />
+  <img src="https://img.shields.io/badge/Tauri-2-FFC131" alt="Tauri 2" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--rc5-red" alt="Version 0.1.0-rc5" />
+</p>
 
-## Screenshots
+<p align="center">
+  🤖 Agent runtime &nbsp;·&nbsp; 🔌 OpenRouter live-verified &nbsp;·&nbsp; 🛠️ Real tool calling<br/>
+  🖥️ Tauri desktop &nbsp;·&nbsp; 🔐 OS-keyring credentials &nbsp;·&nbsp; ✅ 61 tests passing
+</p>
+
+---
+
+## ✨ Highlights
 
 | | |
 |---|---|
-| ![Main window](screenshots/01-main-window.png) | ![Live chat with Muse Ember](screenshots/02-chat-interface.png) |
-| *Main window — empty state, composer with project + permission + model selectors* | *Live conversation — real OpenRouter response with tool execution* |
-| ![Light theme](screenshots/03-light-theme.png) | ![Provider settings](screenshots/04-provider-settings.png) |
-| *Light theme, persisted across restarts* | *Settings pane — provider profile + OS-keyring credential (empty field)* |
-| ![Terminal workspace](screenshots/08-terminal-workspace.png) | ![Installed desktop app](screenshots/installed-live.png) |
-| *Integrated PTY terminal (real cmd.exe session)* | *Installed application with persisted live session* |
+| 🦀 **Rust-native core** | Agent runtime, providers, tools, persistence, server & PTY — all Rust, one shared core for desktop, web & CLI |
+| 🤖 **Live-verified AI** | Connected to the real **OpenRouter `meta/muse-ember-1.1:free`** — streaming, multi-turn memory, tool calls, bug fixing, approvals & cancellation all exercised live |
+| 🎨 **ZCode-identical UI** | Same layout, spacing, typography & palette as the original (measured at the same 1936×1096 window size) — with Rust-orange accents |
+| 🖼️ **Original Z icon** | The genuine ZCode Z glyph on a black→Rust-orange gradient |
+| 🔐 **Secure by default** | Workspace-confined tools, expiring approvals, SSRF guards, credentials only in env/OS keyring |
+| ⚡ **Fast & light** | ~18 ms CLI startup · ~34 MB idle desktop footprint |
 
-Earlier captures: [desktop-main](screenshots/desktop-main.png) ·
+## 📸 Screenshots
+
+| | |
+|---|---|
+| ![Main window](screenshots/01-main-window.png) | ![Chat interface](screenshots/02-chat-interface.png) |
+| *Main window — empty state, composer with project / permission / model selectors* | *Live conversation — Muse Ember via OpenRouter, with tool execution* |
+| ![Provider settings](screenshots/04-provider-settings.png) | ![Terminal workspace](screenshots/08-terminal-workspace.png) |
+| *Settings — provider profile & OS-keyring credential (secret never shown)* | *Integrated PTY terminal — real cmd.exe session* |
+| ![Light theme](screenshots/03-light-theme.png) | ![Installed application](screenshots/installed-live.png) |
+| *Light theme (persisted across restarts)* | *Installed app with persisted live session* |
+
+More captures: [desktop-main](screenshots/desktop-main.png) ·
 [windows-desktop](screenshots/windows-desktop.png) ·
-[windows-release](screenshots/windows-release.png)
+[windows-release](screenshots/windows-release.png) ·
+[app icon](screenshots/app-icon.png)
 
-## Features
+## 🚀 Features
 
-- **Agent runtime** — bounded multi-turn loop with streaming, tool dispatch,
-  cancellation that aborts in-flight streams, context compaction, usage
-  accounting, per-turn persistence.
-- **Providers** — mock (offline), OpenAI-compatible (OpenRouter verified
-  live), Anthropic; profiles, model discovery, health checks
-  (`zcode-rust provider doctor`), retry on 429/5xx, reasoning/structured
-  output pass-through where supported.
-- **Credentials** — environment → OS keyring (Windows Credential Manager
-  verified live); secrets never stored in SQLite/config or returned by APIs.
-- **Tools** — confined read/write/edit/list/glob/grep, bash, full git
-  (checkpoints + restore, commit, checkout, worktrees), SSRF-guarded
-  `browser_fetch`, plugin subprocess tools, MCP bridge tools.
-- **Approvals** — risk classification (low→critical), expiring requests,
-  allow once / allow for session / deny, persisted history and audit log.
-- **Interactive terminal** — real PTY sessions (ConPTY) streaming into an
-  xterm.js pane; CLI TUI (ratatui) shares the same core.
-- **MCP** — stdio + Streamable HTTP client, server management
-  (add/enable/disable/remove/ping/discover), permission-gated tools.
-- **Plugins & skills** — discovery, enable/disable, capability gates
-  (default-deny `exec`/`net`), restricted subprocess execution with audit.
-- **Subagents** — bounded-concurrency delegation, read-only allowlist by
-  default, optional git-worktree isolation.
-- **Remote** — host registry with leases/heartbeats, acknowledged replay
-  log with dedup, authenticated cross-host execution.
-- **Persistence** — SQLite sessions/settings/approvals with migrations;
-  filesystem watcher streaming to the UI.
-- **Surfaces** — Windows desktop (embedded backend autostart, NSIS
-  installer), web UI, CLI REPL/TUI/one-shot — one shared Rust core.
+- 🤖 **Agent runtime** — bounded multi-turn loop, streaming, mid-stream
+  cancellation, context compaction, usage accounting, per-turn persistence
+- 🔌 **Providers** — mock · OpenAI-compatible (OpenRouter ✅ live) · Anthropic;
+  profiles, model discovery, `provider doctor`, retry on 429/5xx
+- 🔑 **Credentials** — environment → OS keyring (Windows Credential Manager
+  verified live); presence-only APIs, never in SQLite/config/logs
+- 🛠️ **Tools** — confined read/write/edit/list/glob/grep · bash · full git
+  (checkpoints + restore, commit, checkout, worktrees) · SSRF-guarded browser fetch
+- ✅ **Approvals** — risk classification (low→critical), expiring requests,
+  allow once / allow for session / deny, persisted history + audit log
+- 🖥️ **Terminal** — real PTY sessions (ConPTY) in xterm.js; ratatui TUI for the CLI
+- 🧩 **MCP** — stdio + Streamable HTTP client with server management
+- 🧱 **Plugins & skills** — discovery, enable/disable, capability gates
+  (default-deny `exec`/`net`), restricted subprocess tools with audit
+- 🤝 **Subagents** — bounded-concurrency delegation, read-only by default,
+  optional git-worktree isolation
+- 🌐 **Remote** — host registry, leases, heartbeat, acknowledged replay log,
+  authenticated cross-host execution
+- 💾 **Persistence** — SQLite sessions/settings/approvals with migrations;
+  filesystem watcher streamed to the UI
 
-Partial/unsupported items (marketplace, automations, account/OAuth,
-browser automation/CUA, multi-hop relay, signed releases) are listed
-honestly in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) and
-[docs/ORIGINAL_ZCODE_PARITY_AUDIT.md](docs/ORIGINAL_ZCODE_PARITY_AUDIT.md).
+> Partial/unsupported items (marketplace, automations, account/OAuth,
+> browser automation/CUA, multi-hop relay, signed releases) are listed
+> honestly in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
-## Architecture
+## 🏗️ Architecture
 
 ```text
-Tauri desktop ─embeds──┐
-CLI (REPL/TUI) ────────┼─▶ zcode-agent ──▶ zcode-provider (mock/OpenAI/Anthropic)
-React web UI ─HTTP/SSE─▶ zcode-server ──▶ zcode-tools (fs/bash/git/browser/MCP/plugin)
-                                        └─▶ zcode-persistence (SQLite)
-zcode-terminal (PTY) · zcode-mcp (stdio+HTTP) · zcode-extensions (plugins/skills)
-zcode-core ◀── shared types/config/errors for every crate
+🦀 Tauri desktop ─embeds──┐
+⌨️ CLI (REPL/TUI) ────────┼─▶ 🤖 zcode-agent ──▶ 🔌 zcode-provider (mock/OpenAI/Anthropic)
+🌐 React web UI ─HTTP/SSE─▶ 🖧 zcode-server ──▶ 🛠️ zcode-tools (fs/bash/git/browser/MCP/plugin)
+                                                └─▶ 💾 zcode-persistence (SQLite)
+        zcode-terminal (PTY) · zcode-mcp (stdio+HTTP) · zcode-extensions (plugins/skills)
+        zcode-core ◀── shared types/config/errors for every crate
 ```
 
-## Technology stack
+## 🧰 Technology stack
 
-Rust workspace (Tokio, Axum, rusqlite/SQLite, reqwest/rustls, portable-pty,
-notify, keyring) · Tauri 2 desktop · React 18 + Vite + TypeScript frontend ·
-xterm.js terminal · GitHub Actions CI (fmt/clippy/tests/audit/builds).
+| Layer | Tech |
+|---|---|
+| 🦀 Backend | Rust · Tokio · Axum · Tower · rusqlite (SQLite) · reqwest/rustls · portable-pty · notify · keyring |
+| 🖥️ Desktop | Tauri 2 (embedded Rust backend, NSIS installer) |
+| 🎨 Frontend | React 18 · Vite · TypeScript · xterm.js |
+| 🧪 Quality | cargo fmt/clippy `-D warnings` · 61 tests · cargo audit · npm audit · GitHub Actions |
 
-## Installation (Windows)
+## 📥 Installation (Windows)
 
-1. Run the NSIS installer (`Zcode-Rust_0.1.0_x64-setup.exe`, unsigned —
-   SmartScreen: *More info → Run anyway*).
+1. Run the installer — `Zcode-Rust_0.1.0_x64-setup.exe` (unsigned;
+   SmartScreen → *More info → Run anyway*):
+   `apps/desktop/src-tauri/target/release/bundle/nsis/`
 2. Launch **Zcode-Rust** — the embedded backend starts automatically.
-3. Settings (gear) → provider kind `openai-compatible`, base URL
-   `https://openrouter.ai/api/v1`, model `meta/muse-ember-1.1:free`,
-   paste your API key under **API key (OS keyring)** → *Store key* →
+3. ⚙️ **Settings** (gear, bottom-left): kind `openai-compatible`, base URL
+   `https://openrouter.ai/api/v1`, model `meta/muse-ember-1.1:free`.
+4. 🔑 Paste your API key under **API key (OS keyring)** → *Store key* →
    *Save as profile & activate*.
-4. Start a task and chat. User data lives in `%APPDATA%\zcode-rust\` and
+5. 💬 Start a task and chat. Data lives in `%APPDATA%\zcode-rust\` and
    survives upgrades/uninstalls.
 
-See [docs/INSTALLATION.md](docs/INSTALLATION.md) for troubleshooting and
-development setup.
+Full guide + troubleshooting: [docs/INSTALLATION.md](docs/INSTALLATION.md) ·
+verify anytime with `zcode-rust provider doctor` 🩺
 
-## Development
+## 👨‍💻 Development
 
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features        # 61 tests
+cargo test --workspace --all-features            # 61 tests
 npm --prefix frontend install
 npm --prefix frontend run build
 cargo run -p zcode-cli -- serve --port 3030 --frontend frontend/dist
-cargo run -p zcode-cli -- provider doctor    # binary: zcode-rust
-```
-
-Desktop release build:
-```powershell
+cargo run -p zcode-cli -- provider doctor        # binary: zcode-rust
 cd apps/desktop/src-tauri
-npx --yes @tauri-apps/cli@^2 build --bundles nsis
+npx --yes @tauri-apps/cli@^2 build --bundles nsis   # installer
 ```
 
-## Security
+## 🔒 Security
 
-Model output is untrusted: tool arguments are validated, paths confined to
-the workspace, writes/shell/network gated by permission modes + expiring
-approvals, commands timeout-bounded, SSRF-guarded fetching, loopback-bound
-server with optional bearer token, credentials only in env/OS keyring.
-Threat model and residual risks: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md),
-[docs/PLUGIN_SECURITY.md](docs/PLUGIN_SECURITY.md),
-[docs/FINAL_SECURITY_AUDIT.md](docs/FINAL_SECURITY_AUDIT.md).
+Untrusted model output is contained: validated tool arguments,
+workspace-confined paths, permission gates with expiring approvals,
+timeout-bounded commands, SSRF-guarded fetching, loopback-bound server
+with optional bearer token, and credentials that never touch disk files,
+logs, or API responses. Details: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
+[docs/PLUGIN_SECURITY.md](docs/PLUGIN_SECURITY.md) ·
+[docs/FINAL_SECURITY_AUDIT.md](docs/FINAL_SECURITY_AUDIT.md)
 
-## Documentation
+## 📚 Documentation
 
-[Features](docs/FEATURES.md) ·
-[Installation](docs/INSTALLATION.md) ·
-[Architecture](docs/ARCHITECTURE.md) ·
-[Parity audit](docs/ORIGINAL_ZCODE_PARITY_AUDIT.md) ·
-[UI parity report](docs/UI_PARITY_REPORT.md) ·
-[Live model tests](docs/LIVE_MODEL_TESTS.md) ·
-[Release process](docs/RELEASE_PROCESS.md) ·
-[Known limitations](docs/KNOWN_LIMITATIONS.md) ·
-[Changelog](CHANGELOG.md)
+[✨ Features](docs/FEATURES.md) ·
+[📥 Installation](docs/INSTALLATION.md) ·
+[🏗️ Architecture](docs/ARCHITECTURE.md) ·
+[🔍 Parity audit](docs/ORIGINAL_ZCODE_PARITY_AUDIT.md) ·
+[🎨 UI parity report](docs/UI_PARITY_REPORT.md) ·
+[🤖 Live model tests](docs/LIVE_MODEL_TESTS.md) ·
+[🚀 Release process](docs/RELEASE_PROCESS.md) ·
+[⚠️ Known limitations](docs/KNOWN_LIMITATIONS.md) ·
+[📝 Changelog](CHANGELOG.md)
 
-## Project structure
+## 📁 Project structure
 
 ```text
-crates/  zcode-core · zcode-provider · zcode-tools · zcode-persistence
-         zcode-agent · zcode-server · zcode-cli · zcode-terminal
-         zcode-mcp · zcode-extensions
-apps/desktop/   Tauri 2 shell (src-tauri, excluded from workspace defaults)
-frontend/       React + Vite UI
-docs/           architecture, audits, guides, release docs
-screenshots/    genuine captures from the installed application
+🦀 crates/   zcode-core · zcode-provider · zcode-tools · zcode-persistence
+             zcode-agent · zcode-server · zcode-cli · zcode-terminal
+             zcode-mcp · zcode-extensions
+🖥️ apps/desktop/  Tauri 2 shell (src-tauri)
+🎨 frontend/      React + Vite UI
+📚 docs/          architecture, audits, guides, release docs
+📸 screenshots/   genuine captures from the installed application
 ```
 
-## License & attribution
+## 📦 Release status
 
-Apache-2.0 ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)). Zcode-Rust is an
-independent clean-room reimplementation inspired by the original ZCode
-project (also Apache-2.0); no original source code is included.
+- **Current:** `v0.1.0-rc5` — live-verified against OpenRouter/Muse Ember 1.1
+- **Installer:** unsigned (signing certificate = owner-provided secret);
+  upgrade-safe user data, secure update pipeline wired but disabled
+- **Attribution:** Apache-2.0 ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) —
+  an independent clean-room reimplementation inspired by the original
+  ZCode project (also Apache-2.0); no original source code is included,
+  the app icon is a recolored derivative of the original artwork.
+
+---
+
+<p align="center">🦀 Built in Rust · 🖥️ Tauri · 🤖 Muse Ember via OpenRouter · 🔐 Secure by default</p>

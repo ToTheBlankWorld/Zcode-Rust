@@ -29,6 +29,77 @@ pub struct AgentRuntime {
     pub mcp: Option<Arc<zcode_mcp::McpManager>>,
     pub extension_context: String,
 }
+
+fn message_chars(m: &Message) -> usize {
+    m.content.len()
+        + m.tool_calls
+            .iter()
+            .map(|tc| tc.name.len() + tc.arguments.to_string().len())
+            .sum::<usize>()
+}
+
+/// Compact an over-budget transcript in place: keep the first two messages
+/// and a recent tail (never starting with an orphaned tool result), replace
+/// the middle with a compaction note. Returns omitted count (0 = unchanged).
+pub fn compact_session(session: &mut Session, budget: usize) -> usize {
+    let total: usize = session.messages.iter().map(message_chars).sum();
+    if total <= budget || session.messages.len() <= 4 {
+        return 0;
+    }
+    let head_count = 2usize;
+    let tail_budget = budget / 2;
+    let mut tail_start = session.messages.len();
+    let mut acc = 0usize;
+    for i in (head_count..session.messages.len()).rev() {
+        let c = message_chars(&session.messages[i]);
+        if acc + c > tail_budget && tail_start < session.messages.len() {
+            break;
+        }
+        acc += c;
+        tail_start = i;
+    }
+    // never start the tail with a tool result whose call was compacted away
+    while tail_start < session.messages.len()
+        && session.messages[tail_start].role == zcode_core::Role::Tool
+    {
+        tail_start += 1;
+    }
+    if tail_start <= head_count {
+        return 0;
+    }
+    let omitted = tail_start - head_count;
+    let mut kept: Vec<Message> = session.messages.drain(..head_count).collect();
+    let tail: Vec<Message> = session.messages.drain(tail_start - head_count..).collect();
+    kept.push(Message::system(format!(
+        "[context compacted: {omitted} earlier messages were omitted to fit the context budget]"
+    )));
+    kept.extend(tail);
+    session.messages = kept;
+    omitted
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SubagentRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Default false: subagents are read-only unless explicitly allowed.
+    #[serde(default)]
+    pub allow_write: bool,
+    /// Run inside a fresh git worktree (isolated from the main workspace).
+    #[serde(default)]
+    pub worktree: bool,
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SubagentOutcome {
+    pub summary: String,
+    pub turns: usize,
+    pub workspace: String,
+    pub worktree: Option<String>,
+}
+
 impl AgentRuntime {
     pub fn new(config: AppConfig, provider: Arc<dyn ModelProvider>, store: Option<Store>) -> Self {
         Self {
@@ -130,6 +201,12 @@ impl AgentRuntime {
                     .await;
                 phase = Phase::Failed;
                 break;
+            }
+            {
+                let omitted = compact_session(session, self.config.context_char_budget);
+                if omitted > 0 {
+                    let _ = events.send(AgentEvent::ContextCompacted { omitted }).await;
+                }
             }
             phase = Phase::AwaitingModel;
             let mut messages = vec![Message::system(self.system_prompt(&session.workspace))];
@@ -259,6 +336,154 @@ impl AgentRuntime {
         }
         Ok(turns)
     }
+
+    /// Run a bounded subagent task with an independent context. Tools are
+    /// allow-listed (read-only by default). With `worktree = true` the run
+    /// happens in a fresh git worktree that is left in place for review.
+    pub async fn run_subagent(
+        &self,
+        req: SubagentRequest,
+    ) -> std::result::Result<SubagentOutcome, CoreError> {
+        let base_ws = req
+            .workspace
+            .clone()
+            .unwrap_or_else(|| self.config.workspace.to_string_lossy().to_string());
+        let mut worktree_path: Option<String> = None;
+        let mut sub_ws = base_ws.clone();
+        if req.worktree {
+            let base = std::path::Path::new(&base_ws);
+            let parent = base.parent().ok_or_else(|| {
+                CoreError::InvalidInput("workspace has no parent directory".into())
+            })?;
+            let name = base
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "ws".into());
+            let wt = parent.join(format!("{name}-sub-{}", &zcode_core::new_id()[..8]));
+            let out = tokio::process::Command::new("git")
+                .args(["worktree", "add", "--detach"])
+                .arg(&wt)
+                .current_dir(base)
+                .output()
+                .await
+                .map_err(|e| CoreError::Tool(format!("git worktree add failed: {e}")))?;
+            if !out.status.success() {
+                return Err(CoreError::Tool(format!(
+                    "git worktree add failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                )));
+            }
+            sub_ws = wt.display().to_string();
+            worktree_path = Some(sub_ws.clone());
+        }
+        let mut cfg = self.config.clone();
+        cfg.permission_mode = if req.allow_write {
+            zcode_core::PermissionMode::WorkspaceWrite
+        } else {
+            zcode_core::PermissionMode::ReadOnly
+        };
+        if let Some(m) = &req.model {
+            cfg.model = m.clone();
+        }
+        let mut sub = AgentRuntime::new(cfg, self.provider.clone(), self.store.clone());
+        // allow-listed tools only (no MCP, no bash by default)
+        let allowlist: &[&str] = if req.allow_write {
+            &[
+                "read_file",
+                "list_dir",
+                "glob",
+                "grep",
+                "git",
+                "write_file",
+                "edit_file",
+            ]
+        } else {
+            &["read_file", "list_dir", "glob", "grep", "git"]
+        };
+        sub.tools = ToolRegistry::new();
+        for name in allowlist {
+            if let Some(tool) = self.tools.get(name) {
+                sub.tools.register(tool);
+            }
+        }
+        sub.extension_context = self.extension_context.clone();
+        let mut sess = Session::new(
+            sub_ws.clone(),
+            req.model
+                .clone()
+                .unwrap_or_else(|| self.config.model.clone()),
+        );
+        let (tx, mut rx) = mpsc::channel::<AgentEvent>(1024);
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let result = sub
+            .run_turn(&mut sess, &req.prompt, CancelToken::new(), tx)
+            .await;
+        drain.abort();
+        let turns = result?;
+        let summary = sess
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == zcode_core::Role::Assistant)
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        Ok(SubagentOutcome {
+            summary,
+            turns,
+            workspace: sub_ws,
+            worktree: worktree_path,
+        })
+    }
+
+    /// Run many subagent tasks with bounded concurrency. Results preserve
+    /// request order; per-task failures are returned as Err strings.
+    pub async fn run_subagents(
+        &self,
+        reqs: Vec<SubagentRequest>,
+        concurrency: usize,
+    ) -> Vec<std::result::Result<SubagentOutcome, String>> {
+        // Bounded concurrency without cloning the runtime: run in chunks of
+        // `limit`, executing each chunk's tasks concurrently via JoinSet on
+        // owned per-task clones of the (cheap) provider/store handles.
+        let mut out: Vec<std::result::Result<SubagentOutcome, String>> = Vec::new();
+        for chunk in reqs.chunks(concurrency.clamp(1, 16)) {
+            let (tx, mut rx) =
+                mpsc::channel::<(usize, std::result::Result<SubagentOutcome, String>)>(1024);
+            let mut set = tokio::task::JoinSet::new();
+            for (j, req) in chunk.iter().enumerate() {
+                let cfg = self.config.clone();
+                let provider = self.provider.clone();
+                let store = self.store.clone();
+                let extension_context = self.extension_context.clone();
+                let req = req.clone();
+                let txc = tx.clone();
+                set.spawn(async move {
+                    let mut sub = AgentRuntime::new(cfg, provider, store);
+                    sub.extension_context = extension_context;
+                    let r = sub.run_subagent(req).await.map_err(|e| e.to_string());
+                    let _ = txc.send((j, r)).await;
+                });
+            }
+            drop(tx);
+            let mut results: Vec<Option<std::result::Result<SubagentOutcome, String>>> =
+                (0..chunk.len()).map(|_| None).collect();
+            while let Some((j, r)) = rx.recv().await {
+                results[j] = Some(r);
+            }
+            while let Some(joined) = set.join_next().await {
+                if let Err(e) = joined {
+                    out.push(Err(e.to_string()));
+                }
+            }
+            out.extend(
+                results
+                    .into_iter()
+                    .map(|o| o.unwrap_or_else(|| Err("missing subagent result".into()))),
+            );
+        }
+        out
+    }
+
     pub fn tool_list_json(&self) -> Value {
         json!(self.tools.specs())
     }
@@ -386,6 +611,136 @@ mod tests {
             std::fs::read_to_string(dir.join("approved.txt")).unwrap(),
             "via approval"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compaction_omits_middle_and_never_starts_with_tool_result() {
+        let mut sess = Session::new("ws", "mock-1");
+        sess.messages.push(Message::user("start-marker"));
+        sess.messages
+            .push(Message::new(zcode_core::Role::Assistant, "answer-one"));
+        for i in 0..30 {
+            sess.messages.push(Message::new(
+                zcode_core::Role::Assistant,
+                format!("filler-{i}-{}", "x".repeat(50)),
+            ));
+        }
+        sess.messages
+            .push(Message::tool_result("t1", "read_file", "tool-output-tail"));
+        sess.messages
+            .push(Message::new(zcode_core::Role::Assistant, "final-answer"));
+        let omitted = compact_session(&mut sess, 400);
+        assert!(omitted > 0, "expected compaction");
+        assert!(sess
+            .messages
+            .iter()
+            .any(|m| m.content.contains("context compacted")));
+        assert!(sess
+            .messages
+            .iter()
+            .any(|m| m.content.contains("start-marker")));
+        let note_pos = sess
+            .messages
+            .iter()
+            .position(|m| m.content.contains("context compacted"))
+            .unwrap();
+        assert_ne!(sess.messages[note_pos + 1].role, zcode_core::Role::Tool);
+        let total: usize = sess.messages.iter().map(|m| m.content.len()).sum();
+        assert!(total < 30 * 55, "total should shrink, got {total}");
+    }
+    #[tokio::test]
+    async fn subagents_bounded_parallel_echo() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use zcode_provider::{MockProvider, ModelProvider, StreamChunk};
+        struct Counting {
+            inner: MockProvider,
+            active: std::sync::Arc<AtomicUsize>,
+            max: std::sync::Arc<AtomicUsize>,
+        }
+        #[async_trait::async_trait]
+        impl ModelProvider for Counting {
+            fn name(&self) -> &str {
+                "counting"
+            }
+            async fn stream(
+                &self,
+                req: ChatRequest,
+                tx: mpsc::Sender<StreamChunk>,
+            ) -> zcode_provider::Result<zcode_provider::ProviderResponse> {
+                let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max.fetch_max(cur, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                let r = self.inner.stream(req, tx).await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                r
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("zcode-subagent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AppConfig::new(dir.clone());
+        let active = std::sync::Arc::new(AtomicUsize::new(0));
+        let max = std::sync::Arc::new(AtomicUsize::new(0));
+        let provider = std::sync::Arc::new(Counting {
+            inner: MockProvider::new(),
+            active: active.clone(),
+            max: max.clone(),
+        });
+        let rt = AgentRuntime::new(cfg, provider, None);
+        let reqs: Vec<SubagentRequest> = (0..4)
+            .map(|i| SubagentRequest {
+                prompt: format!("task-{i}-unique"),
+                workspace: Some(dir.to_string_lossy().to_string()),
+                model: None,
+                allow_write: false,
+                worktree: false,
+            })
+            .collect();
+        let results = rt.run_subagents(reqs, 2).await;
+        assert_eq!(results.len(), 4);
+        for (i, r) in results.iter().enumerate() {
+            let r = r
+                .as_ref()
+                .unwrap_or_else(|e| panic!("subagent {i} failed: {e}"));
+            assert!(
+                r.summary.contains(&format!("task-{i}-unique")),
+                "order/summary mismatch for {i}: {}",
+                r.summary
+            );
+        }
+        assert!(
+            max.load(Ordering::SeqCst) <= 2,
+            "concurrency exceeded: {}",
+            max.load(Ordering::SeqCst)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn subagent_read_only_denies_writes() {
+        use zcode_provider::{MockProvider, ScriptedResponse};
+        let dir = std::env::temp_dir().join(format!("zcode-subagent-ro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AppConfig::new(dir.clone());
+        let provider = std::sync::Arc::new(MockProvider::with_script(vec![
+            ScriptedResponse::tool(ToolCall::new(
+                "write_file",
+                json!({"path": "nope.txt", "content": "x"}),
+            )),
+            ScriptedResponse::text("write unavailable"),
+        ]));
+        let rt = AgentRuntime::new(cfg, provider, None);
+        let out = rt
+            .run_subagent(SubagentRequest {
+                prompt: "try to write".into(),
+                workspace: Some(dir.to_string_lossy().to_string()),
+                model: None,
+                allow_write: false,
+                worktree: false,
+            })
+            .await
+            .unwrap();
+        assert!(!dir.join("nope.txt").exists());
+        assert!(out.summary.contains("write unavailable"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -69,6 +69,13 @@ pub struct AppConfig {
     pub temperature: f32,
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+    /// Approximate character budget for conversation context; older turns
+    /// are compacted away when exceeded (see zcode-agent).
+    #[serde(default = "default_context_budget")]
+    pub context_char_budget: usize,
+}
+fn default_context_budget() -> usize {
+    160_000
 }
 fn default_max_tokens() -> u32 {
     4096
@@ -88,6 +95,7 @@ impl AppConfig {
             tool_timeout_secs: 120,
             temperature: 0.2,
             max_tokens: default_max_tokens(),
+            context_char_budget: default_context_budget(),
         }
     }
     pub fn from_env(workspace: PathBuf) -> Self {

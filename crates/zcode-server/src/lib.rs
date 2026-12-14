@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{broadcast, mpsc, Mutex};
 use zcode_agent::AgentRuntime;
 use zcode_core::{AgentEvent, AppConfig, Session};
 use zcode_mcp::McpManager;
@@ -30,6 +30,11 @@ pub struct AppState {
     pub terminals: Arc<TerminalManager>,
     pub approvals: Arc<ApprovalManager>,
     pub mcp: Arc<McpManager>,
+    pub hosts: Arc<Mutex<std::collections::HashMap<String, HostRecord>>>,
+    pub event_log: Arc<Mutex<Vec<(u64, Value, i64)>>>,
+    pub next_seq: Arc<std::sync::atomic::AtomicU64>,
+    pub acks: Arc<Mutex<std::collections::HashMap<String, u64>>>,
+    pub file_events: broadcast::Sender<String>,
     pub auth_token: Option<String>,
 }
 impl AppState {
@@ -794,6 +799,287 @@ async fn get_skill_content(
     }
 }
 
+// ----- Remote relay (host registry, leases, ack/replay event log) -----
+#[derive(Debug, Clone, Serialize)]
+pub struct HostRecord {
+    pub id: String,
+    pub name: String,
+    pub workspace: String,
+    pub registered_at: i64,
+    pub last_heartbeat: i64,
+    pub lease_expires_at: i64,
+}
+#[derive(Deserialize)]
+pub struct HostRegisterBody {
+    pub name: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub ttl_secs: Option<i64>,
+}
+#[derive(Deserialize)]
+pub struct RemoteEventBody {
+    pub event: Value,
+}
+#[derive(Deserialize)]
+pub struct RemoteEventsQuery {
+    #[serde(default)]
+    pub since: Option<u64>,
+}
+#[derive(Deserialize)]
+pub struct AckBody {
+    pub seq: u64,
+}
+
+fn prune_hosts(map: &mut std::collections::HashMap<String, HostRecord>) {
+    let now = zcode_core::now_ms();
+    map.retain(|_, h| h.lease_expires_at > now);
+}
+async fn register_host(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<HostRegisterBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let now = zcode_core::now_ms();
+    let ttl = body.ttl_secs.unwrap_or(30).clamp(1, 3600) * 1000;
+    let rec = HostRecord {
+        id: zcode_core::new_id(),
+        name: body.name.clone(),
+        workspace: body
+            .workspace
+            .clone()
+            .unwrap_or_else(|| st.config.workspace.to_string_lossy().to_string()),
+        registered_at: now,
+        last_heartbeat: now,
+        lease_expires_at: now + ttl,
+    };
+    let view = serde_json::to_value(&rec).unwrap_or(Value::Null);
+    st.hosts.lock().await.insert(rec.id.clone(), rec);
+    Json(json!({"host": view})).into_response()
+}
+async fn heartbeat_host(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let now = zcode_core::now_ms();
+    let mut map = st.hosts.lock().await;
+    prune_hosts(&mut map);
+    match map.get_mut(&id) {
+        Some(h) => {
+            h.last_heartbeat = now;
+            h.lease_expires_at = now + 30_000;
+            Json(json!({"ok": true, "lease_expires_at": h.lease_expires_at})).into_response()
+        }
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "unknown or expired host"})),
+        )
+            .into_response(),
+    }
+}
+async fn list_hosts(State(st): State<AppState>) -> impl IntoResponse {
+    let mut map = st.hosts.lock().await;
+    prune_hosts(&mut map);
+    let hosts: Vec<Value> = map
+        .values()
+        .map(|h| serde_json::to_value(h).unwrap_or(Value::Null))
+        .collect();
+    Json(json!({"hosts": hosts})).into_response()
+}
+async fn delete_host(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let removed = st.hosts.lock().await.remove(&id).is_some();
+    Json(json!({"removed": removed})).into_response()
+}
+async fn append_remote_event(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<RemoteEventBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let seq = st
+        .next_seq
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    st.event_log
+        .lock()
+        .await
+        .push((seq, body.event, zcode_core::now_ms()));
+    Json(json!({"seq": seq})).into_response()
+}
+async fn replay_remote_events(
+    State(st): State<AppState>,
+    Query(q): Query<RemoteEventsQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let log = st.event_log.lock().await;
+    let events: Vec<Value> = log
+        .iter()
+        .filter(|(s, _, _)| *s > since)
+        .map(|(s, e, ts)| json!({"seq": s, "event": e, "ts": ts}))
+        .collect();
+    Json(json!({"events": events})).into_response()
+}
+async fn ack_remote_event(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<AckBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let mut acks = st.acks.lock().await;
+    let cur = acks.entry(id.clone()).or_insert(0);
+    if body.seq > *cur {
+        *cur = body.seq;
+    }
+    Json(json!({"host": id, "acked_seq": *cur})).into_response()
+}
+
+// ----- Subagents -----
+#[derive(Deserialize)]
+pub struct SubagentBody {
+    pub prompt: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub allow_write: bool,
+    #[serde(default)]
+    pub worktree: bool,
+}
+#[derive(Deserialize)]
+pub struct SubagentBatchBody {
+    pub tasks: Vec<SubagentBody>,
+    #[serde(default)]
+    pub concurrency: Option<usize>,
+}
+fn to_subagent_req(b: SubagentBody, default_ws: &str) -> zcode_agent::SubagentRequest {
+    zcode_agent::SubagentRequest {
+        prompt: b.prompt,
+        workspace: Some(b.workspace.unwrap_or_else(|| default_ws.to_string())),
+        model: b.model,
+        allow_write: b.allow_write,
+        worktree: b.worktree,
+    }
+}
+async fn run_subagent_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SubagentBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let req = to_subagent_req(body, &st.config.workspace.to_string_lossy());
+    match st.runtime().run_subagent(req).await {
+        Ok(out) => Json(json!({"result": out})).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+async fn run_subagents_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SubagentBatchBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let default_ws = st.config.workspace.to_string_lossy().to_string();
+    let reqs: Vec<zcode_agent::SubagentRequest> = body
+        .tasks
+        .into_iter()
+        .map(|b| to_subagent_req(b, &default_ws))
+        .collect();
+    let results = st
+        .runtime()
+        .run_subagents(reqs, body.concurrency.unwrap_or(2))
+        .await;
+    let views: Vec<Value> = results
+        .iter()
+        .map(|r| match r {
+            Ok(out) => json!({"ok": true, "result": out}),
+            Err(e) => json!({"ok": false, "error": e}),
+        })
+        .collect();
+    Json(json!({"results": views})).into_response()
+}
+
+// ----- File watcher -----
+pub fn spawn_file_watcher(
+    root: std::path::PathBuf,
+    tx: broadcast::Sender<String>,
+) -> Option<notify::RecommendedWatcher> {
+    use notify::{Config, RecursiveMode, Watcher};
+    let (std_tx, std_rx) = std::sync::mpsc::channel::<String>();
+    let mut watcher = notify::RecommendedWatcher::new(
+        move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                for path in ev.paths {
+                    let s = path.display().to_string();
+                    if s.contains(".git") || s.contains("target") || s.contains("node_modules") {
+                        continue;
+                    }
+                    let kind = format!("{:?}", ev.kind).to_ascii_lowercase();
+                    let _ = std_tx.send(json!({"path": s, "kind": kind}).to_string());
+                }
+            }
+        },
+        Config::default(),
+    )
+    .ok()?;
+    watcher.watch(&root, RecursiveMode::Recursive).ok()?;
+    std::thread::spawn(move || {
+        while let Ok(msg) = std_rx.recv() {
+            let _ = tx.send(msg);
+        }
+    });
+    Some(watcher)
+}
+async fn ws_files(
+    State(st): State<AppState>,
+    ws: axum::extract::WebSocketUpgrade,
+) -> impl IntoResponse {
+    let mut rx = st.file_events.subscribe();
+    ws.on_upgrade(move |mut socket| async move {
+        loop {
+            match rx.recv().await {
+                Ok(msg) => {
+                    if socket
+                        .send(axum::extract::ws::Message::Text(msg))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    })
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/health", get(health))
@@ -833,6 +1119,17 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/terminals/:id/resize", post(terminal_resize))
         .route("/ws/chat", get(ws_chat))
         .route("/ws/terminals/:id", get(ws_terminal))
+        .route("/ws/files", get(ws_files))
+        .route("/api/remote/hosts", get(list_hosts).post(register_host))
+        .route("/api/remote/hosts/:id", axum::routing::delete(delete_host))
+        .route("/api/remote/hosts/:id/heartbeat", post(heartbeat_host))
+        .route("/api/remote/hosts/:id/ack", post(ack_remote_event))
+        .route(
+            "/api/remote/events",
+            get(replay_remote_events).post(append_remote_event),
+        )
+        .route("/api/subagents", post(run_subagent_ep))
+        .route("/api/subagents/batch", post(run_subagents_ep))
         .with_state(state);
     if let Some(dir) = static_dir {
         if dir.exists() {
@@ -878,6 +1175,8 @@ pub async fn serve(
             let _ = mcp.upsert_config(cfg).await;
         }
     }
+    let (file_tx, _file_rx) = broadcast::channel::<String>(256);
+    let _file_watcher = spawn_file_watcher(config.workspace.clone(), file_tx.clone());
     let workspace = config.workspace.clone();
     let state = AppState {
         config,
@@ -886,6 +1185,11 @@ pub async fn serve(
         terminals: Arc::new(TerminalManager::new(workspace)),
         approvals: Arc::new(ApprovalManager::default()),
         mcp,
+        hosts: Arc::new(Mutex::new(Default::default())),
+        event_log: Arc::new(Mutex::new(Vec::new())),
+        next_seq: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        acks: Arc::new(Mutex::new(Default::default())),
+        file_events: file_tx.clone(),
         auth_token: token,
     };
     let app = router(state, static_dir);
@@ -912,6 +1216,11 @@ mod tests {
             terminals: Arc::new(TerminalManager::new(cfg.workspace.clone())),
             approvals: Arc::new(ApprovalManager::default()),
             mcp: Arc::new(McpManager::new(30)),
+            hosts: Arc::new(Mutex::new(Default::default())),
+            event_log: Arc::new(Mutex::new(Vec::new())),
+            next_seq: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            acks: Arc::new(Mutex::new(Default::default())),
+            file_events: broadcast::channel(256).0,
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -990,6 +1299,182 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(killed["killed"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn spawn_test_server(tag: &str) -> (String, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zcode-server-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = AppConfig::new(dir.clone());
+        cfg.data_dir = dir.join(".data");
+        let store = Store::open(&cfg.db_path()).unwrap();
+        let state = AppState {
+            config: cfg.clone(),
+            store,
+            cancels: Arc::new(Mutex::new(Default::default())),
+            terminals: Arc::new(TerminalManager::new(cfg.workspace.clone())),
+            approvals: Arc::new(ApprovalManager::default()),
+            mcp: Arc::new(McpManager::new(30)),
+            hosts: Arc::new(Mutex::new(Default::default())),
+            event_log: Arc::new(Mutex::new(Vec::new())),
+            next_seq: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            acks: Arc::new(Mutex::new(Default::default())),
+            file_events: broadcast::channel(256).0,
+            auth_token: None,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(state, None);
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (format!("http://{addr}"), dir)
+    }
+
+    #[tokio::test]
+    async fn remote_lease_heartbeat_replay_ack() {
+        let (base, dir) = spawn_test_server("remote").await;
+        let client = reqwest::Client::new();
+        let h: Value = client
+            .post(format!("{base}/api/remote/hosts"))
+            .json(&json!({"name": "host-a", "ttl_secs": 30}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let hid = h["host"]["id"].as_str().unwrap().to_string();
+        let h2: Value = client
+            .post(format!("{base}/api/remote/hosts"))
+            .json(&json!({"name": "host-b", "ttl_secs": 1}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let hid2 = h2["host"]["id"].as_str().unwrap().to_string();
+        let hb: Value = client
+            .post(format!("{base}/api/remote/hosts/{hid}/heartbeat"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(hb["ok"], true);
+        let ev: Value = client
+            .post(format!("{base}/api/remote/events"))
+            .json(&json!({"event": {"type": "ping"}}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let seq = ev["seq"].as_u64().unwrap();
+        assert!(seq >= 1);
+        let replay: Value = client
+            .get(format!("{base}/api/remote/events?since=0"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(replay["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["seq"] == seq));
+        let ack: Value = client
+            .post(format!("{base}/api/remote/hosts/{hid}/ack"))
+            .json(&json!({"seq": seq}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ack["acked_seq"], seq);
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        let hosts: Value = client
+            .get(format!("{base}/api/remote/hosts"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ids: Vec<&str> = hosts["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["id"].as_str())
+            .collect();
+        assert!(
+            ids.contains(&hid.as_str()),
+            "heartbeated host should survive: {ids:?}"
+        );
+        assert!(
+            !ids.contains(&hid2.as_str()),
+            "expired host should be pruned: {ids:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn subagent_endpoints_mock() {
+        let (base, dir) = spawn_test_server("sub").await;
+        let client = reqwest::Client::new();
+        let r: Value = client
+            .post(format!("{base}/api/subagents"))
+            .json(&json!({"prompt": "summarize the workspace"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            r["result"]["summary"]
+                .as_str()
+                .unwrap()
+                .contains("summarize the workspace"),
+            true,
+            "resp: {r}"
+        );
+        let batch: Value = client.post(format!("{base}/api/subagents/batch")).json(&json!({"concurrency": 2, "tasks": [{"prompt": "alpha task"}, {"prompt": "beta task"}]})).send().await.unwrap().json().await.unwrap();
+        assert_eq!(batch["results"].as_array().unwrap().len(), 2);
+        assert_eq!(batch["results"][0]["ok"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_watcher_emits_events() {
+        let dir = std::env::temp_dir().join(format!("zcode-watch-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, mut rx) = broadcast::channel::<String>(64);
+        let _watcher = spawn_file_watcher(dir.clone(), tx);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        std::fs::write(dir.join("watched.txt"), "hello").unwrap();
+        let mut found = false;
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
+        while tokio::time::Instant::now() < deadline {
+            match tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv()).await {
+                Ok(Ok(msg)) if msg.contains("watched.txt") => {
+                    found = true;
+                    break;
+                }
+                Ok(Ok(_)) => continue,
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(_)) => break,
+                Err(_) => continue,
+            }
+        }
+        assert!(found, "watcher should emit an event for watched.txt");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

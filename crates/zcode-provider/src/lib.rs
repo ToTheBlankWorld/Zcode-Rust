@@ -73,6 +73,33 @@ pub trait ModelProvider: Send + Sync {
     async fn list_models(&self) -> Result<Vec<String>> {
         Ok(vec![])
     }
+    /// Non-streaming convenience wrapper (deltas are discarded).
+    async fn complete(&self, req: ChatRequest) -> Result<ProviderResponse> {
+        let (tx, _rx) = mpsc::channel(1024);
+        self.stream(req, tx).await
+    }
+    /// Cheap liveness probe (model listing where supported).
+    async fn health(&self) -> Result<HealthStatus> {
+        match self.list_models().await {
+            Ok(models) => Ok(HealthStatus {
+                ok: true,
+                detail: format!("{} models", models.len()),
+                models,
+            }),
+            Err(e) => Ok(HealthStatus {
+                ok: false,
+                detail: e.to_string(),
+                models: vec![],
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HealthStatus {
+    pub ok: bool,
+    pub detail: String,
+    pub models: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

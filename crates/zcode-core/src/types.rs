@@ -171,6 +171,9 @@ pub enum AgentEvent {
     Error {
         message: String,
     },
+    ContextCompacted {
+        omitted: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -16,4 +16,5 @@ zcode-provider = { path = "../zcode-provider" }
 zcode-tools = { path = "../zcode-tools" }
 zcode-mcp = { path = "../zcode-mcp" }
 zcode-extensions = { path = "../zcode-extensions" }
+futures-util.workspace = true
 zcode-persistence = { path = "../zcode-persistence" }

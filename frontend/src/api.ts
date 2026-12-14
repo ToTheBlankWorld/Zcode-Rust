@@ -8,6 +8,7 @@ export type AgentEvent =
   | { type: "usage"; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } }
   | { type: "done"; turns: number }
   | { type: "approval_requested"; id: string; tool: string; arguments: any; risk: string; reason: string; expires_at: number }
+  | { type: "context_compacted"; omitted: number }
   | { type: "error"; message: string };
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {

@@ -24,6 +24,7 @@ zcode-agent = { path = "../zcode-agent" }
 zcode-terminal = { path = "../zcode-terminal" }
 zcode-mcp = { path = "../zcode-mcp" }
 zcode-extensions = { path = "../zcode-extensions" }
+notify = "8"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

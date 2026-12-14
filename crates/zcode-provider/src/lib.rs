@@ -1,3 +1,5 @@
+pub mod credentials;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +30,12 @@ pub struct ChatRequest {
     pub temperature: f32,
     #[serde(default)]
     pub max_tokens: u32,
+    /// OpenAI-compatible reasoning effort passthrough (ignored by Anthropic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    /// OpenAI-compatible response format ("json_object" / "text").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<String>,
 }
 impl ChatRequest {
     pub fn new(model: impl Into<String>, messages: Vec<Message>) -> Self {
@@ -37,6 +45,8 @@ impl ChatRequest {
             tools: vec![],
             temperature: 0.2,
             max_tokens: 4096,
+            reasoning_effort: None,
+            response_format: None,
         }
     }
 }
@@ -64,6 +74,10 @@ pub trait ModelProvider: Send + Sync {
     fn name(&self) -> &str;
     fn supports_tools(&self) -> bool {
         true
+    }
+    /// Approximate context budget in characters for a model id.
+    fn context_chars_for_model(&self, _model: &str) -> usize {
+        640_000
     }
     async fn stream(
         &self,
@@ -325,18 +339,49 @@ impl ModelProvider for OpenAiCompatibleProvider {
         if !req.tools.is_empty() {
             body["tools"] = Value::Array(openai_tools(&req.tools));
         }
-        let mut request = self
-            .client
-            .post(self.url("/chat/completions"))
-            .header("content-type", "application/json")
-            .json(&body);
-        if !self.api_key.is_empty() {
-            request = request.bearer_auth(&self.api_key);
+        if let Some(r) = &req.reasoning_effort {
+            body["reasoning_effort"] = Value::String(r.clone());
         }
-        let resp = request
-            .send()
-            .await
-            .map_err(|e| ProviderError::Http(e.to_string()))?;
+        if let Some(rf) = &req.response_format {
+            body["response_format"] = serde_json::json!({"type": rf});
+        }
+        // One retry on transient transport errors / 429 / 5xx.
+        let mut last_err = String::new();
+        let mut resp_opt: Option<reqwest::Response> = None;
+        for attempt in 0..2 {
+            let mut request = self
+                .client
+                .post(self.url("/chat/completions"))
+                .header("content-type", "application/json")
+                .json(&body);
+            if !self.api_key.is_empty() {
+                request = request.bearer_auth(&self.api_key);
+            }
+            match request.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let retryable = matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504);
+                    if retryable && attempt == 0 {
+                        last_err = format!("status {status}");
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        continue;
+                    }
+                    resp_opt = Some(resp);
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    if attempt == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        continue;
+                    }
+                    return Err(ProviderError::Http(last_err));
+                }
+            }
+        }
+        let resp = resp_opt.ok_or_else(|| {
+            ProviderError::Http(format!("request failed after retry: {last_err}"))
+        })?;
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED
             || resp.status() == reqwest::StatusCode::FORBIDDEN
         {
@@ -455,6 +500,18 @@ impl ModelProvider for OpenAiCompatibleProvider {
             },
         })
     }
+    fn context_chars_for_model(&self, model: &str) -> usize {
+        let m = model.to_ascii_lowercase();
+        if m.contains("gpt-5") || m.contains("o3") || m.contains("o4") {
+            1_600_000
+        } else if m.contains("gpt-4o") {
+            512_000
+        } else if m.contains("o1") {
+            800_000
+        } else {
+            256_000
+        }
+    }
     async fn list_models(&self) -> Result<Vec<String>> {
         let mut r = self.client.get(self.url("/models"));
         if !self.api_key.is_empty() {
@@ -543,6 +600,9 @@ impl ModelProvider for AnthropicProvider {
             }
             msgs.push(serde_json::json!({"role": role, "content": content}));
         }
+        // reasoning_effort/response_format are OpenAI-specific; Anthropic
+        // has no direct equivalents in this adapter and they are ignored.
+        let _ = (&req.reasoning_effort, &req.response_format);
         let mut body = serde_json::json!({"model": req.model, "messages": msgs, "max_tokens": req.max_tokens, "temperature": req.temperature, "stream": true});
         if !system.is_empty() {
             body["system"] = Value::String(system.join("\n"));
@@ -713,6 +773,63 @@ mod tests {
         assert!(s.contains("hello"));
         assert_eq!(resp.usage.total_tokens, 15);
         assert_eq!(p.call_count(), 1);
+    }
+    #[tokio::test]
+    async fn openai_retry_and_passthrough_fields() {
+        use axum::response::IntoResponse;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc as StdArc;
+        let hits = StdArc::new(AtomicUsize::new(0));
+        let last_body: StdArc<std::sync::Mutex<Value>> =
+            StdArc::new(std::sync::Mutex::new(Value::Null));
+        let hits2 = hits.clone();
+        let body2 = last_body.clone();
+        async fn handler(
+            axum::extract::State(state): axum::extract::State<(
+                StdArc<AtomicUsize>,
+                StdArc<std::sync::Mutex<Value>>,
+            )>,
+            axum::Json(req): axum::Json<Value>,
+        ) -> impl axum::response::IntoResponse {
+            let n = state.0.fetch_add(1, Ordering::SeqCst);
+            *state.1.lock().unwrap() = req;
+            if n == 0 {
+                return (axum::http::StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
+            }
+            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"retried-ok\"}}]}\n\ndata: [DONE]\n\n";
+            axum::response::Response::builder()
+                .status(200)
+                .header("content-type", "text/event-stream")
+                .body(axum::body::Body::from(sse))
+                .unwrap()
+        }
+        let app = axum::Router::new()
+            .route("/v1/chat/completions", axum::routing::post(handler))
+            .with_state((hits2, body2));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let p = OpenAiCompatibleProvider::new(format!("http://{addr}/v1"), "test-key", 10);
+        let (tx, mut rx) = mpsc::channel(16);
+        let mut req = ChatRequest::new("gpt-4o-mini", vec![Message::user("hi")]);
+        req.reasoning_effort = Some("low".into());
+        req.response_format = Some("json_object".into());
+        let resp = p.stream(req, tx).await.unwrap();
+        let mut text = String::new();
+        while let Ok(c) = rx.try_recv() {
+            if let StreamChunk::TextDelta(t) = c {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "one 429 then one success");
+        assert!(text.contains("retried-ok"), "text={text}");
+        assert_eq!(resp.message.content, "retried-ok");
+        let sent = last_body.lock().unwrap().clone();
+        assert_eq!(sent["reasoning_effort"], "low");
+        assert_eq!(sent["response_format"]["type"], "json_object");
+        assert_eq!(p.context_chars_for_model("gpt-4o-mini"), 512_000);
     }
     #[test]
     fn openai_msg_shape() {

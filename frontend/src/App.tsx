@@ -3,6 +3,7 @@ import { api, ensureDesktopBackend, streamChat, type AgentEvent, type SessionSum
 import TerminalPanel from "./TerminalPanel";
 import McpPanel from "./McpPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
+import CredentialPanel from "./CredentialPanel";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; }
 
@@ -122,6 +123,7 @@ export default function App() {
           <p className="muted">API keys are read from environment variables on the server, never stored in the browser.</p>
           <p className="muted">Usage this turn: {usage.total_tokens} tokens</p>
         </section>
+        <CredentialPanel />
         <section className="panel">
           <h2>Tools</h2>
           {tools.map((t) => <div key={t.name} className="tool-row"><span>{t.name}</span><button onClick={() => runTool(t.name)}>run</button></div>)}

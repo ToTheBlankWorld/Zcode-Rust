@@ -203,7 +203,16 @@ impl AgentRuntime {
                 break;
             }
             {
-                let omitted = compact_session(session, self.config.context_char_budget);
+                let model_for_window = if session.model.is_empty() {
+                    self.config.model.clone()
+                } else {
+                    session.model.clone()
+                };
+                let budget = self
+                    .config
+                    .context_char_budget
+                    .min(self.provider.context_chars_for_model(&model_for_window));
+                let omitted = compact_session(session, budget);
                 if omitted > 0 {
                     let _ = events.send(AgentEvent::ContextCompacted { omitted }).await;
                 }
@@ -225,6 +234,8 @@ impl AgentRuntime {
                 },
                 temperature: self.config.temperature,
                 max_tokens: self.config.max_tokens,
+                reasoning_effort: None,
+                response_format: None,
             };
             let (chunk_tx, mut chunk_rx) = mpsc::channel::<StreamChunk>(64);
             // forward chunks concurrently while streaming

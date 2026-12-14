@@ -206,6 +206,21 @@ async fn main() -> anyhow::Result<()> {
                     "not set"
                 }
             );
+            {
+                use zcode_provider::credentials::{
+                    provider_user, CredentialStore, KeyringCredentialStore,
+                };
+                let in_keyring = provider_user(cfg.provider)
+                    .map(|u| {
+                        KeyringCredentialStore::default()
+                            .get(u)
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    })
+                    .unwrap_or(false);
+                println!("credentials: env={} os-keyring={} (env overrides keyring; keys never stored in config/SQLite)", cfg.api_key().is_some(), in_keyring);
+            }
             println!("mode:      {:?}", cfg.permission_mode);
         }
         Some(Cmd::Init) => {

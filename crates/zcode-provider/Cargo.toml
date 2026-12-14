@@ -13,3 +13,15 @@ async-trait.workspace = true
 reqwest.workspace = true
 futures-util.workspace = true
 zcode-core = { path = "../zcode-core" }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["linux-native"] }
+
+[dev-dependencies]
+axum.workspace = true

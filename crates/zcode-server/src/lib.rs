@@ -18,6 +18,7 @@ use zcode_core::{AgentEvent, AppConfig, Session};
 use zcode_mcp::McpManager;
 use zcode_persistence::Store;
 use zcode_provider::build_provider;
+use zcode_provider::credentials::{self, CredentialStore};
 use zcode_terminal::TerminalManager;
 use zcode_tools::CancelToken;
 use zcode_tools::{ApprovalDecision, ApprovalManager, ApprovalRequest};
@@ -35,6 +36,7 @@ pub struct AppState {
     pub next_seq: Arc<std::sync::atomic::AtomicU64>,
     pub acks: Arc<Mutex<std::collections::HashMap<String, u64>>>,
     pub file_events: broadcast::Sender<String>,
+    pub credentials: Arc<dyn CredentialStore>,
     pub auth_token: Option<String>,
 }
 impl AppState {
@@ -42,7 +44,7 @@ impl AppState {
         let provider = build_provider(
             self.config.provider,
             &self.config.base_url,
-            self.config.api_key(),
+            credentials::resolve_api_key(&self.config, Some(self.credentials.as_ref())),
             120,
         );
         let mut rt = AgentRuntime::new(self.config.clone(), provider, Some(self.store.clone()))
@@ -573,7 +575,14 @@ async fn approval_history(State(st): State<AppState>) -> impl IntoResponse {
 #[derive(Deserialize)]
 pub struct McpServerBody {
     pub name: String,
+    #[serde(default)]
     pub command: String,
+    #[serde(default = "default_transport_stdio")]
+    pub transport: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -581,12 +590,16 @@ pub struct McpServerBody {
     #[serde(default = "default_enabled_true")]
     pub enabled: bool,
 }
+fn default_transport_stdio() -> String {
+    "stdio".into()
+}
 fn default_enabled_true() -> bool {
     true
 }
 fn mcp_view(cfg: &zcode_mcp::McpServerConfig, connected: bool) -> Value {
     let env_keys: Vec<String> = cfg.env.keys().cloned().collect();
-    json!({"name": cfg.name, "command": cfg.command, "args": cfg.args, "env_keys": env_keys, "enabled": cfg.enabled, "connected": connected})
+    let header_keys: Vec<String> = cfg.headers.keys().cloned().collect();
+    json!({"name": cfg.name, "command": cfg.command, "transport": cfg.transport, "url": cfg.url, "args": cfg.args, "env_keys": env_keys, "header_keys": header_keys, "enabled": cfg.enabled, "connected": connected})
 }
 async fn list_mcp_servers(State(st): State<AppState>) -> impl IntoResponse {
     let mut views = Vec::new();
@@ -597,7 +610,7 @@ async fn list_mcp_servers(State(st): State<AppState>) -> impl IntoResponse {
     Json(json!({"servers": views})).into_response()
 }
 fn persist_mcp_settings(st: &AppState, configs: &[zcode_mcp::McpServerConfig]) {
-    let arr: Vec<Value> = configs.iter().map(|c| json!({"name": c.name, "command": c.command, "args": c.args, "env": c.env, "enabled": c.enabled})).collect();
+    let arr: Vec<Value> = configs.iter().map(|c| json!({"name": c.name, "command": c.command, "transport": c.transport, "url": c.url, "headers": c.headers, "args": c.args, "env": c.env, "enabled": c.enabled})).collect();
     let _ = st.store.set_setting("mcp_servers", &Value::Array(arr));
 }
 async fn upsert_mcp_server(
@@ -615,6 +628,9 @@ async fn upsert_mcp_server(
         env: body.env.clone(),
         enabled: body.enabled,
         cwd: None,
+        transport: body.transport.clone(),
+        url: body.url.clone(),
+        headers: body.headers.clone(),
     };
     match st.mcp.upsert_config(cfg).await {
         Ok(()) => {
@@ -1080,6 +1096,80 @@ async fn ws_files(
     })
 }
 
+#[derive(Deserialize)]
+pub struct CredentialBody {
+    pub provider: String,
+    pub api_key: String,
+}
+fn env_present_for(provider: &str) -> bool {
+    match provider {
+        "openai" => std::env::var("OPENAI_API_KEY")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false),
+        "anthropic" => std::env::var("ANTHROPIC_API_KEY")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+async fn set_credential(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CredentialBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if body.provider != "openai" && body.provider != "anthropic" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "provider must be openai|anthropic"})),
+        )
+            .into_response();
+    }
+    if body.api_key.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "api_key must not be empty"})),
+        )
+            .into_response();
+    }
+    match st.credentials.set(&body.provider, &body.api_key) {
+        Ok(()) => Json(
+            json!({"stored": true, "provider": body.provider, "store": st.credentials.describe()}),
+        )
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
+    }
+}
+async fn delete_credential(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(provider): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    match st.credentials.delete(&provider) {
+        Ok(deleted) => Json(json!({"deleted": deleted, "provider": provider})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
+    }
+}
+async fn credential_status(
+    State(st): State<AppState>,
+    Path(provider): Path<String>,
+) -> impl IntoResponse {
+    let in_store = st.credentials.get(&provider).ok().flatten().is_some();
+    Json(json!({"provider": provider, "present": env_present_for(&provider) || in_store, "in_env": env_present_for(&provider), "in_store": in_store, "store": st.credentials.describe()})).into_response()
+}
+async fn provider_health(State(st): State<AppState>) -> impl IntoResponse {
+    let rt = st.runtime();
+    match rt.provider.health().await {
+        Ok(health) => Json(json!({"provider": rt.provider.name(), "ok": health.ok, "detail": health.detail, "models": health.models})).into_response(),
+        Err(e) => Json(json!({"provider": rt.provider.name(), "ok": false, "detail": e.to_string(), "models": []})).into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/health", get(health))
@@ -1110,6 +1200,12 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/extensions", get(list_extensions))
         .route("/api/extensions/toggle", post(toggle_extension))
         .route("/api/extensions/skills/:name", get(get_skill_content))
+        .route("/api/credentials", post(set_credential))
+        .route(
+            "/api/credentials/:provider",
+            get(credential_status).delete(delete_credential),
+        )
+        .route("/api/providers/health", get(provider_health))
         .route("/api/approvals/pending", get(list_pending_approvals))
         .route("/api/approvals/history", get(approval_history))
         .route("/api/approvals/:id/decide", post(decide_approval))
@@ -1190,6 +1286,8 @@ pub async fn serve(
         next_seq: Arc::new(std::sync::atomic::AtomicU64::new(1)),
         acks: Arc::new(Mutex::new(Default::default())),
         file_events: file_tx.clone(),
+        credentials: credentials::store_from_env()
+            .unwrap_or_else(|| Arc::new(credentials::NoopCredentialStore)),
         auth_token: token,
     };
     let app = router(state, static_dir);
@@ -1221,6 +1319,7 @@ mod tests {
             next_seq: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             acks: Arc::new(Mutex::new(Default::default())),
             file_events: broadcast::channel(256).0,
+            credentials: Arc::new(credentials::MemoryCredentialStore::default()),
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1321,6 +1420,7 @@ mod tests {
             next_seq: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             acks: Arc::new(Mutex::new(Default::default())),
             file_events: broadcast::channel(256).0,
+            credentials: Arc::new(credentials::MemoryCredentialStore::default()),
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

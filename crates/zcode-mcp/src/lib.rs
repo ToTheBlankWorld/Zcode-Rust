@@ -37,7 +37,15 @@ impl From<McpError> for CoreError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServerConfig {
     pub name: String,
+    #[serde(default)]
     pub command: String,
+    /// "stdio" (default) or "http" (Streamable HTTP).
+    #[serde(default = "default_transport")]
+    pub transport: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -50,13 +58,70 @@ pub struct McpServerConfig {
 fn default_true() -> bool {
     true
 }
+fn default_transport() -> String {
+    "stdio".into()
+}
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            command: String::new(),
+            transport: default_transport(),
+            url: None,
+            headers: Default::default(),
+            args: Vec::new(),
+            env: Default::default(),
+            enabled: true,
+            cwd: None,
+        }
+    }
+}
+pub fn validate_mcp_url(url: &str) -> std::result::Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err("mcp http url must start with http:// or https://".into());
+    }
+    if lower.contains('@')
+        && lower
+            .split('@')
+            .next()
+            .map(|pre| pre.contains("://"))
+            .unwrap_or(false)
+    {
+        // userinfo in URL (embedded credentials) is rejected
+        let after_scheme = lower.split("://").nth(1).unwrap_or("");
+        if after_scheme.contains('@') {
+            return Err("mcp http url must not embed credentials".into());
+        }
+    }
+    if lower.contains("169.254.169.254") || lower.contains("metadata.google.internal") {
+        return Err("mcp http url must not point at cloud metadata endpoints".into());
+    }
+    Ok(())
+}
 impl McpServerConfig {
     pub fn validate(&self) -> std::result::Result<(), String> {
         if self.name.trim().is_empty() {
             return Err("server name must not be empty".into());
         }
-        if self.command.trim().is_empty() {
-            return Err("server command must not be empty".into());
+        match self.transport.as_str() {
+            "stdio" => {
+                if self.command.trim().is_empty() {
+                    return Err("server command must not be empty for stdio transport".into());
+                }
+            }
+            "http" => {
+                let url = self
+                    .url
+                    .as_deref()
+                    .ok_or("server url is required for http transport")?;
+                validate_mcp_url(url)?;
+            }
+            other => {
+                return Err(format!(
+                    "unknown mcp transport '{other}' (expected stdio|http)"
+                ))
+            }
         }
         if self
             .name
@@ -109,6 +174,23 @@ impl McpCallResult {
 }
 
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>>>;
+
+/// Transport-agnostic MCP service surface (stdio and Streamable HTTP).
+#[async_trait::async_trait]
+pub trait McpService: Send + Sync {
+    fn name(&self) -> &str;
+    fn is_alive(&self) -> bool;
+    async fn server_info(&self) -> Value;
+    async fn stderr_tail(&self) -> Vec<String>;
+    async fn shutdown(&self);
+    async fn list_tools(&self) -> std::result::Result<Vec<McpToolDef>, McpError>;
+    async fn call_tool(
+        &self,
+        tool: &str,
+        arguments: Value,
+    ) -> std::result::Result<McpCallResult, McpError>;
+    async fn ping(&self) -> std::result::Result<(), McpError>;
+}
 
 pub struct McpClient {
     name: String,
@@ -364,11 +446,278 @@ impl McpClient {
     }
 }
 
+/// Streamable HTTP MCP client: single POST endpoint, JSON-RPC messages,
+/// `Mcp-Session-Id` header captured from the initialize response and sent
+/// on subsequent requests. Responses may be plain JSON or an SSE stream
+/// (`data:` lines; the matching response id wins).
+pub struct HttpMcpClient {
+    name: String,
+    url: String,
+    headers: HashMap<String, String>,
+    client: reqwest::Client,
+    session_id: Arc<Mutex<Option<String>>>,
+    server_info: Arc<Mutex<Value>>,
+    tools: Arc<Mutex<Vec<McpToolDef>>>,
+    next_id: Arc<std::sync::atomic::AtomicU64>,
+    alive: Arc<std::sync::atomic::AtomicBool>,
+    timeout_secs: u64,
+}
+impl HttpMcpClient {
+    pub async fn spawn(
+        cfg: &McpServerConfig,
+        timeout_secs: u64,
+    ) -> std::result::Result<Self, McpError> {
+        cfg.validate().map_err(McpError::Protocol)?;
+        let url = cfg.url.clone().unwrap_or_default();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(timeout_secs.max(1)))
+            .build()
+            .map_err(|e| McpError::Transport(e.to_string()))?;
+        let me = Self {
+            name: cfg.name.clone(),
+            url,
+            headers: cfg.headers.clone(),
+            client,
+            session_id: Default::default(),
+            server_info: Default::default(),
+            tools: Default::default(),
+            next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            timeout_secs,
+        };
+        let init = me
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "zcode-rust", "version": env!("CARGO_PKG_VERSION")}
+                }),
+            )
+            .await?;
+        *me.server_info.lock().await = init;
+        let _ = me.notify("notifications/initialized", json!({})).await;
+        Ok(me)
+    }
+    async fn notify(&self, method: &str, params: Value) -> std::result::Result<(), McpError> {
+        let msg = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        let resp = self.post(&msg).await?;
+        let _ = resp.text().await;
+        Ok(())
+    }
+    async fn post(&self, msg: &Value) -> std::result::Result<reqwest::Response, McpError> {
+        let mut req = self
+            .client
+            .post(&self.url)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .json(msg);
+        for (k, v) in &self.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(sid) = self.session_id.lock().await.clone() {
+            req = req.header("mcp-session-id", sid);
+        }
+        req.send()
+            .await
+            .map_err(|e| McpError::Transport(e.to_string()))
+    }
+    pub async fn request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> std::result::Result<Value, McpError> {
+        let id = self
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let resp = self.post(&msg).await?;
+        if let Some(sid) = resp
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+        {
+            *self.session_id.lock().await = Some(sid.to_string());
+        }
+        let status = resp.status();
+        let ctype = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let body = tokio::time::timeout(
+            std::time::Duration::from_secs(self.timeout_secs),
+            resp.text(),
+        )
+        .await
+        .map_err(|_| McpError::Timeout)?
+        .map_err(|e| McpError::Transport(e.to_string()))?;
+        if !status.is_success() {
+            return Err(McpError::Server(format!("http {status}: {body}")));
+        }
+        parse_rpc_body(&body, &ctype, id)
+    }
+}
+fn parse_rpc_body(body: &str, ctype: &str, want_id: u64) -> std::result::Result<Value, McpError> {
+    if ctype.contains("text/event-stream") || body.trim_start().starts_with("data:") {
+        let mut fallback: Option<Value> = None;
+        for line in body.lines() {
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<Value>(data.trim()) else {
+                continue;
+            };
+            if v.get("id").and_then(|x| x.as_u64()) == Some(want_id) {
+                return rpc_result(v, want_id);
+            }
+            fallback = Some(v);
+        }
+        match fallback {
+            Some(v) => rpc_result(v, want_id),
+            None => Err(McpError::Protocol(
+                "no JSON-RPC response in SSE stream".into(),
+            )),
+        }
+    } else {
+        let v: Value = serde_json::from_str(body)
+            .map_err(|e| McpError::Protocol(format!("invalid JSON response: {e}")))?;
+        rpc_result(v, want_id)
+    }
+}
+fn rpc_result(v: Value, _id: u64) -> std::result::Result<Value, McpError> {
+    if let Some(err) = v.get("error") {
+        return Err(McpError::Server(err.to_string()));
+    }
+    Ok(v.get("result").cloned().unwrap_or(Value::Null))
+}
+
+#[async_trait::async_trait]
+impl McpService for McpClient {
+    fn name(&self) -> &str {
+        McpClient::name(self)
+    }
+    fn is_alive(&self) -> bool {
+        McpClient::is_alive(self)
+    }
+    async fn server_info(&self) -> Value {
+        McpClient::server_info(self).await
+    }
+    async fn stderr_tail(&self) -> Vec<String> {
+        McpClient::stderr_tail(self).await
+    }
+    async fn shutdown(&self) {
+        McpClient::shutdown(self).await
+    }
+    async fn list_tools(&self) -> std::result::Result<Vec<McpToolDef>, McpError> {
+        McpClient::list_tools(self).await
+    }
+    async fn call_tool(
+        &self,
+        tool: &str,
+        arguments: Value,
+    ) -> std::result::Result<McpCallResult, McpError> {
+        McpClient::call_tool(self, tool, arguments).await
+    }
+    async fn ping(&self) -> std::result::Result<(), McpError> {
+        McpClient::ping(self).await
+    }
+}
+
+#[async_trait::async_trait]
+impl McpService for HttpMcpClient {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn is_alive(&self) -> bool {
+        self.alive.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    async fn server_info(&self) -> Value {
+        self.server_info.lock().await.clone()
+    }
+    async fn stderr_tail(&self) -> Vec<String> {
+        vec![]
+    }
+    async fn shutdown(&self) {
+        self.alive.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    async fn list_tools(&self) -> std::result::Result<Vec<McpToolDef>, McpError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = json!({});
+            if let Some(c) = &cursor {
+                params["cursor"] = Value::String(c.clone());
+            }
+            let resp = self.request("tools/list", params).await?;
+            let Some(tools) = resp.get("tools").and_then(|t| t.as_array()) else {
+                return Err(McpError::Protocol(
+                    "tools/list response missing 'tools' array".into(),
+                ));
+            };
+            for t in tools {
+                let name = t
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                all.push(McpToolDef {
+                    name,
+                    description: t
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    input_schema: t.get("inputSchema").cloned().unwrap_or_else(default_schema),
+                    server: self.name.clone(),
+                });
+            }
+            cursor = resp
+                .get("nextCursor")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            if cursor.is_none() {
+                break;
+            }
+        }
+        *self.tools.lock().await = all.clone();
+        Ok(all)
+    }
+    async fn call_tool(
+        &self,
+        tool: &str,
+        arguments: Value,
+    ) -> std::result::Result<McpCallResult, McpError> {
+        let resp = self
+            .request("tools/call", json!({"name": tool, "arguments": arguments}))
+            .await?;
+        Ok(McpCallResult {
+            content: resp
+                .get("content")
+                .and_then(|c| c.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            is_error: resp
+                .get("isError")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false),
+        })
+    }
+    async fn ping(&self) -> std::result::Result<(), McpError> {
+        self.request("ping", json!({})).await?;
+        Ok(())
+    }
+}
+
 /// Owns all configured MCP server connections. Servers are spawned lazily
 /// on first tool discovery and killed on removal/shutdown.
 #[derive(Default)]
 pub struct McpManager {
-    clients: Arc<Mutex<HashMap<String, Arc<McpClient>>>>,
+    clients: Arc<Mutex<HashMap<String, Arc<dyn McpService>>>>,
     configs: Arc<Mutex<HashMap<String, McpServerConfig>>>,
     timeout_secs: u64,
 }
@@ -406,7 +755,7 @@ impl McpManager {
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v
     }
-    pub async fn client(&self, name: &str) -> std::result::Result<Arc<McpClient>, McpError> {
+    pub async fn client(&self, name: &str) -> std::result::Result<Arc<dyn McpService>, McpError> {
         if let Some(c) = self.clients.lock().await.get(name) {
             if c.is_alive() {
                 return Ok(c.clone());
@@ -424,7 +773,11 @@ impl McpManager {
                 "mcp server '{name}' is disabled"
             )));
         }
-        let client = Arc::new(McpClient::spawn(&cfg, self.timeout_secs).await?);
+        let client: Arc<dyn McpService> = if cfg.transport == "http" {
+            Arc::new(HttpMcpClient::spawn(&cfg, self.timeout_secs).await?)
+        } else {
+            Arc::new(McpClient::spawn(&cfg, self.timeout_secs).await?)
+        };
         self.clients
             .lock()
             .await
@@ -547,8 +900,31 @@ pub fn load_configs_from_dirs(dirs: &[std::path::PathBuf]) -> Vec<McpServerConfi
                         .and_then(|x| x.as_bool())
                         .unwrap_or(true),
                     cwd: None,
+                    transport: cfgv
+                        .get("transport")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("stdio")
+                        .to_string(),
+                    url: cfgv
+                        .get("url")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string()),
+                    headers: cfgv
+                        .get("headers")
+                        .and_then(|x| x.as_object())
+                        .map(|o| {
+                            o.iter()
+                                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 };
-                if cfg.command.is_empty() {
+                if cfg.transport == "stdio" && cfg.command.is_empty() {
+                    continue;
+                }
+                if cfg.transport == "http"
+                    && cfg.url.as_deref().map(|u| u.is_empty()).unwrap_or(true)
+                {
                     continue;
                 }
                 cfg.name = name.clone();
@@ -571,6 +947,7 @@ mod tests {
             env: Default::default(),
             enabled: true,
             cwd: None,
+            ..Default::default()
         };
         assert!(ok.validate().is_ok());
         let bad = McpServerConfig {
@@ -608,6 +985,7 @@ mod tests {
             env: Default::default(),
             enabled: true,
             cwd: None,
+            ..Default::default()
         };
         let client = McpClient::spawn(&cfg, 10).await.unwrap();
         assert!(client.is_alive());
@@ -644,6 +1022,7 @@ mod tests {
             env: Default::default(),
             enabled: true,
             cwd: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -664,6 +1043,94 @@ mod tests {
         assert!(tools2.is_empty());
         let _ = std::fs::remove_file(&script);
     }
+    #[test]
+    fn http_url_validation_blocks_metadata_and_credentials() {
+        assert!(validate_mcp_url("http://127.0.0.1:8080/mcp").is_ok());
+        assert!(validate_mcp_url("https://mcp.example.com/mcp").is_ok());
+        assert!(validate_mcp_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_mcp_url("http://user:pass@example.com/mcp").is_err());
+        assert!(validate_mcp_url("file:///etc/passwd").is_err());
+    }
+
+    #[tokio::test]
+    async fn http_transport_handshake_list_and_call() {
+        use axum::response::IntoResponse;
+        use axum::routing::post;
+        async fn handler(
+            headers: axum::http::HeaderMap,
+            axum::Json(req): axum::Json<Value>,
+        ) -> impl axum::response::IntoResponse {
+            let method = req
+                .get("method")
+                .and_then(|m| m.as_str())
+                .unwrap_or("")
+                .to_string();
+            let id = req.get("id").cloned().unwrap_or(Value::Null);
+            let needs_session = method != "initialize";
+            let has_session = headers.get("mcp-session-id").is_some();
+            if needs_session && !has_session {
+                return (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    axum::Json(json!({"error": "missing session"})),
+                )
+                    .into_response();
+            }
+            let mut resp_headers = axum::http::HeaderMap::new();
+            if method == "initialize" {
+                resp_headers.insert("mcp-session-id", "test-session-42".parse().unwrap());
+            }
+            let result = match method.as_str() {
+                "initialize" => {
+                    json!({"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake-http-mcp", "version": "1.0"}})
+                }
+                "tools/list" => {
+                    json!({"tools": [{"name": "echo", "description": "echo", "inputSchema": {"type": "object"}}]})
+                }
+                "tools/call" => {
+                    let args = req
+                        .pointer("/params/arguments")
+                        .cloned()
+                        .unwrap_or(json!({}));
+                    json!({"content": [{"type": "text", "text": format!("echo:{}", args.get("text").and_then(|t| t.as_str()).unwrap_or(""))}], "isError": false})
+                }
+                _ => json!({}),
+            };
+            (
+                resp_headers,
+                axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})),
+            )
+                .into_response()
+        }
+        let app = axum::Router::new().route("/mcp", post(handler));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let cfg = McpServerConfig {
+            name: "fakehttp".into(),
+            transport: "http".into(),
+            url: Some(format!("http://{addr}/mcp")),
+            ..Default::default()
+        };
+        let client = HttpMcpClient::spawn(&cfg, 10).await.unwrap();
+        assert_eq!(
+            client
+                .server_info()
+                .await
+                .pointer("/serverInfo/name")
+                .and_then(|v| v.as_str()),
+            Some("fake-http-mcp")
+        );
+        let tools = client.list_tools().await.unwrap();
+        assert_eq!(tools.len(), 1);
+        let result = client
+            .call_tool("echo", json!({"text": "via-http"}))
+            .await
+            .unwrap();
+        assert!(result.text().contains("echo:via-http"));
+    }
+
     pub const FAKE_MCP_PY: &str = r#"
 import sys, json
 def send(obj):

@@ -953,7 +953,7 @@ pub struct McpBridgeTool {
     pub tool_name: String,
     pub description: String,
     pub input_schema: Value,
-    pub client: Arc<zcode_mcp::McpClient>,
+    pub client: Arc<dyn zcode_mcp::McpService>,
 }
 #[async_trait::async_trait]
 impl Tool for McpBridgeTool {

@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { API_BASE } from "./api";
 
 async function req(path: string, init?: RequestInit): Promise<any> {
-  const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
+  const r = await fetch(path.startsWith("/") ? `${API_BASE}${path}` : path, { headers: { "content-type": "application/json" }, ...init });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json();
 }

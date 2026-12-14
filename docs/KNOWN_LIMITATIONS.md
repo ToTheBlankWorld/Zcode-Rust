@@ -1,29 +1,33 @@
 # Known Limitations
 
-- **Plugins/skills are metadata-level**: discovery, enable/disable, and
-  prompt listing work; plugin code is never executed and there is no
-  marketplace/CDN installer. Skills are read on demand by the agent.
-- **MCP is stdio-only**: streamable HTTP transport and Codex-config import
-  are not implemented. MCP tools require bash-level approval in Ask mode.
-- **Remote relay is single-server**: host registry, leases, heartbeat, and
-  an acknowledged replay log exist, but there is no multi-hop relay,
-  cross-network routing, or the original's owner/lease session admission.
-- **CLI approvals**: the CLI has no interactive approver (requests are
-  auto-denied); use the web/desktop UI or `--permission-mode workspace_write`.
-- **Git restore semantics**: restoring a checkpoint restores files tracked
-  at checkpoint time; files created after the checkpoint are not deleted.
-  Destructive ops (restore/checkout) require Full mode or approval.
-- **Terminal**: default Windows shell is `cmd.exe` (override with
-  `ZCODE_TERMINAL_SHELL`); PowerShell works via the frontend xterm.js
-  (which answers ConPTY cursor queries). One integrated terminal panel;
-  no reconnect-to-detached-session persistence across server restarts.
-- **Desktop**: Tauri shell embeds the server and web UI; Electron-era host
-  features (auto-update, scheduler, browser views, preinstalled tools) are
-  not reproduced. Installer builds need the Tauri CLI.
-- **Providers**: OpenAI-compatible + Anthropic + mock. No account/team-plan
-  resolution, coding-plan subscriptions, structured-output/reasoning
-  parameter pass-through beyond temperature/max_tokens, or OS keyring.
-- **Glob** supports `*`/`?` only; grep caps at 200 hits over common text
-  extensions.
-- **Server auth** is an optional single bearer token; bind loopback is the
-  default. Do not expose publicly without TLS termination.
+- **Live provider round-trip unverified in this environment** — no API
+  credentials were available; providers are verified against fake servers
+  implementing the same wire protocols (SSE streaming, tool calls, retries).
+- **Plugin subprocess network access is not isolated** (no netns/seccomp):
+  enforced limits are argv-no-shell, scrubbed env, plugin-dir cwd, timeout
+  kill, output cap, approval gate, audit log. Only enable plugins you trust
+  with network access. No marketplace/installer; install = copy a directory
+  into `.zcode/plugins/` (or the user plugins root).
+- **MCP Streamable HTTP**: POST-based client with session-id handling and
+  SSE-response parsing; server-initiated GET streams/reconnect are not
+  maintained (requests still work). Stdio is the primary transport.
+- **Remote routing is point-to-point**:-register a host (with the bearer
+  token forwarded to its `/api/remote/execute-local`), execute read-only
+  subagent tasks there. No multi-hop relay, discovery, or owner-lease
+  session admission like the original. Servers should stay on loopback/LAN
+  with `ZCODE_RUST_TOKEN` set when exposed beyond localhost.
+- **Browser tool** fetches and strips HTML to text (no JS execution, no
+  screenshots, no form interaction, no cookie sessions). Computer-use/OS
+  automation is not implemented.
+- **CLI approvals** auto-deny in TUI/REPL (no interactive approver);
+  approve via web/desktop UI or use `--permission-mode workspace_write`.
+  TUI falls back to the REPL when stdout is not a TTY.
+- **Desktop**: debug builds load the Vite dev URL (run
+  `npm --prefix frontend run dev`); release builds embed the frontend.
+  NSIS installer is **unsigned** and there is no auto-updater (no signing
+  certificate in this environment). User data lives in
+  `%APPDATA%\zcode-rust` and survives uninstall/upgrade by design.
+- **Providers**: OpenAI-compatible + Anthropic + mock. Anthropic ignores
+  `reasoning_effort`/`response_format`. No account/team-plan resolution.
+- **Git restore** does not delete files created after the checkpoint.
+- **Glob** supports `*`/`?` only; grep caps at 200 hits.

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { API_BASE, WS_BASE } from "./api";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -13,7 +14,7 @@ export default function TerminalPanel() {
   async function start() {
     if (!hostRef.current) return;
     setStatus("starting…");
-    const r = await fetch("/api/terminals", {
+    const r = await fetch(`${API_BASE}/api/terminals`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ cols: 80, rows: 24 }),
@@ -27,8 +28,7 @@ export default function TerminalPanel() {
     termRef.current = term;
     term.open(hostRef.current);
     fit.fit();
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/ws/terminals/${terminal.id}`);
+    const ws = new WebSocket(`${WS_BASE}/ws/terminals/${terminal.id}`);
     wsRef.current = ws;
     ws.onopen = () => setStatus(`connected · ${terminal.shell}`);
     ws.onmessage = (e) => { term.write(String(e.data)); };
@@ -36,7 +36,7 @@ export default function TerminalPanel() {
     ws.onerror = () => setStatus("websocket error");
     term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); });
     term.onResize(({ cols, rows }) => {
-      void fetch(`/api/terminals/${terminal.id}/resize`, {
+      void fetch(`${API_BASE}/api/terminals/${terminal.id}/resize`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cols, rows }),
       });
     });
@@ -46,7 +46,7 @@ export default function TerminalPanel() {
     wsRef.current?.close();
     termRef.current?.dispose();
     termRef.current = null;
-    if (idRef.current) await fetch(`/api/terminals/${idRef.current}`, { method: "DELETE" }).catch(() => {});
+    if (idRef.current) await fetch(`${API_BASE}/api/terminals/${idRef.current}`, { method: "DELETE" }).catch(() => {});
     idRef.current = "";
     setStatus("killed");
   }

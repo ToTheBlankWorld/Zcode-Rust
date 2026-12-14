@@ -15,6 +15,8 @@ and Tauri desktop shell implemented in Rust.
 
 ![Zcode-Rust web interface](screenshots/desktop-main.png)
 
+![Zcode-Rust Windows desktop app (release build)](screenshots/windows-release.png)
+
 ## Features
 
 - **Agent runtime** — bounded multi-turn loop with streaming, tool dispatch,
@@ -53,7 +55,11 @@ and Tauri desktop shell implemented in Rust.
   `serve`, `sessions`, `tools`, `doctor`, `init` (`crates/zcode-cli`).
 - **Frontend** — React + Vite web UI: session list, streaming chat with tool
   cards, provider settings, and a tools panel (`frontend/`).
-- **Desktop** — Tauri 2 shell that embeds the Rust server (`apps/desktop/`).
+- **Desktop** — Tauri 2 shell that auto-starts the embedded Rust server and loads the embedded UI (`apps/desktop/`); Windows NSIS installer builds verified (unsigned — see `docs/RELEASE_PROCESS.md`).
+- **CLI TUI** — full-screen ratatui interface (`zcode-rust tui`) sharing the same core, with REPL fallback on non-TTY outputs.
+- **Credentials** — API keys resolve from the environment first, then the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service); never stored in SQLite/config or echoed by any API.
+- **Browser fetch tool** — SSRF-guarded page fetch returning stripped text.
+- **Themes** — persisted dark/light toggle in the UI.
 
 ## Architecture
 
@@ -170,9 +176,11 @@ Windows is the primary development platform for this repository.
 
 ## Known limitations
 
-Plugins are metadata-level (no third-party code execution or marketplace),
-MCP is stdio-only, remote relay is single-server scope, and there is no
-account/OAuth, CUA/browser automation, voice, or document preview support.
+Plugin subprocess tools run with argv-no-shell, scrubbed env, timeouts and
+approvals — but network access is not isolated, so only enable plugins you
+trust. MCP supports stdio and Streamable HTTP. There is no account/OAuth,
+CUA/OS automation, browser screenshots/JS, or voice support; see
+`docs/KNOWN_LIMITATIONS.md` for the full list.
 The full, honest list is in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)
 with per-feature status in [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md).
 

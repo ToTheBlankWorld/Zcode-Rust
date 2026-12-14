@@ -15,13 +15,13 @@ Baseline verified at commit `603e495` (2026 session):
 | F1 | **High** | Desktop app never started its embedded backend: the frontend made no Tauri IPC call and the shell had no startup hook, so the UI loaded but every API call failed with "server offline" unless the user ran `zcode-rust serve` separately. | Fixed in Milestone A (setup-hook autostart + idempotent guard + frontend health retry) |
 | F2 | Medium | `start_backend` workspace defaulted to `"."` relative to the process cwd (unreliable for GUI apps). | Fixed: falls back to `current_dir()` |
 | F3 | Medium | `start_backend` backend errors were swallowed (`let _ =`). | Fixed: logged |
-| F4 | Medium | MCP streamable-HTTP transport missing (stdio only). | Milestone C |
-| F5 | Medium | Plugins metadata-only (no execution path, not even permissioned subprocess tools). | Milestone D (restricted subprocess tools) |
-| F6 | Medium | Credentials only from environment; no OS keyring. | Milestone E |
-| F7 | Low | Provider has no retry, structured-output/reasoning pass-through, or health endpoint. | Milestone F |
-| F8 | Low | Remote relay is single-server registry only; no cross-host execution routing. | Milestone G |
-| F9 | Low | No browser tool; no CLI TUI; no light theme. | Milestones H/I/K |
-| F10 | Info | Installer/signing/auto-update not built (needs Tauri CLI + cert). | Milestone J (documented) |
+| F4 | Medium | MCP streamable-HTTP transport missing (stdio only). | **Fixed (C)**: Streamable HTTP client + fake-server test |
+| F5 | Medium | Plugins metadata-only. | **Fixed (D)**: permissioned restricted-subprocess tools; network isolation remains a documented residual risk |
+| F6 | Medium | Credentials only from environment; no OS keyring. | **Fixed (E)**: keyring crate (platform-native), Windows CM round-trip verified |
+| F7 | Low | Provider retry/params/health missing. | **Fixed (F)**: retry, reasoning_effort/response_format, `/api/providers/health` |
+| F8 | Low | No cross-host execution routing. | **Fixed (G)**: A→B execute-local routing + dedup, tested with two servers |
+| F9 | Low | No browser tool/TUI/light theme. | **Fixed (H/I/K)**: SSRF-guarded browser_fetch, ratatui TUI, persisted light/dark theme |
+| F10 | Info | Installer/signing/auto-update. | **Partially fixed (J)**: NSIS built + install/launch/uninstall verified; unsigned (no cert), no auto-update |
 
 ## Milestone A — desktop launch results (verified by execution)
 

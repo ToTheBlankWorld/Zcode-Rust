@@ -1306,6 +1306,26 @@ async fn plugin_audit(State(st): State<AppState>) -> impl IntoResponse {
 }
 
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
+    // CORS: allow the Tauri webview origin and local dev origins only.
+    // (The release desktop app serves the UI from tauri://localhost /
+    // http://tauri.localhost, which is cross-origin to the HTTP API.)
+    let cors = tower_http::cors::CorsLayer::new()
+        .allow_origin(
+            [
+                "http://tauri.localhost",
+                "https://tauri.localhost",
+                "tauri://localhost",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:3030",
+                "http://127.0.0.1:3030",
+            ]
+            .iter()
+            .map(|s| axum::http::HeaderValue::from_str(s).expect("static origin"))
+            .collect::<Vec<_>>(),
+        )
+        .allow_methods(tower_http::cors::Any)
+        .allow_headers(tower_http::cors::Any);
     let mut r = Router::new()
         .route("/health", get(health))
         .route("/api/config", get(get_config))
@@ -1364,6 +1384,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/plugins/audit", get(plugin_audit))
         .route("/api/subagents", post(run_subagent_ep))
         .route("/api/subagents/batch", post(run_subagents_ep))
+        .layer(cors)
         .with_state(state);
     if let Some(dir) = static_dir {
         if dir.exists() {

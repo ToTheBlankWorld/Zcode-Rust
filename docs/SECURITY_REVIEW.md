@@ -23,3 +23,11 @@ Open items (tracked in `docs/KNOWN_LIMITATIONS.md`): no interactive PTY yet,
 no OS keyring integration, bearer-token auth is the only remote-auth mechanism,
 tool approval UI is not implemented, and dependency auditing
 (`cargo audit`) is not yet in CI.
+
+## Production-readiness additions (Milestones A–N)
+
+- **Desktop release defect found & fixed**: embedded UI used relative API URLs (resolved against tauri://localhost) and CORS blocked the webview origin. Fixed with an absolute loopback API base inside Tauri + scoped CORS allow-list (tauri/localhost + dev origins). Verified by launching the release build (\server ok\ in-window).
+- **SSRF**: browser_fetch resolves and blocks private/loopback/link-local/CGNAT targets; MCP HTTP URLs reject embedded credentials and cloud-metadata endpoints. Residual DNS-rebinding TOCTOU documented in THREAT_MODEL.md.
+- **Plugin execution**: permission-declared subprocess tools only; argv-no-shell, env scrub, cwd confinement, timeout kill, output cap, approval gate, audit log. Network isolation remains an accepted residual risk.
+- **Credentials**: OS keyring (platform-native features), env override, presence-only APIs; Windows Credential Manager round-trip tested live.
+- **Remote execution**: execute endpoints honor the same bearer token; routing audit logs host+prompt length only.

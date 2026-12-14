@@ -13,6 +13,16 @@ export type AgentEvent =
 
 declare global { interface Window { __TAURI__?: any; __TAURI_INTERNALS__?: any; } }
 
+/** In the Tauri webview the page origin is tauri://localhost, so relative
+ *  API paths would miss the embedded backend. Use an absolute loopback
+ *  base there; in the browser/dev-server case stay same-origin (Vite proxy). */
+export const isTauriShell = (): boolean =>
+  typeof window !== "undefined" && !!(window.__TAURI__ || window.__TAURI_INTERNALS__);
+export const API_BASE = isTauriShell() ? "http://127.0.0.1:3030" : "";
+export const WS_BASE = isTauriShell()
+  ? "ws://127.0.0.1:3030"
+  : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
+
 /** When running inside the Tauri shell, ask it to start the embedded
  *  backend (idempotent; the shell also auto-starts it on setup). */
 export async function ensureDesktopBackend(): Promise<void> {
@@ -23,7 +33,7 @@ export async function ensureDesktopBackend(): Promise<void> {
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
+  const r = await fetch(path.startsWith("/") ? `${API_BASE}${path}` : path, { headers: { "content-type": "application/json" }, ...init });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json() as Promise<T>;
 }
@@ -45,7 +55,7 @@ export const api = {
 
 /** POST chat and stream SSE `agent` events line-by-line. */
 export async function streamChat(sessionId: string, text: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
-  const r = await fetch(`/api/sessions/${sessionId}/chat`, {
+  const r = await fetch(`${API_BASE}/api/sessions/${sessionId}/chat`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }), signal,
   });
   if (!r.ok || !r.body) throw new Error(`chat failed: ${r.status} ${await r.text().catch(() => "")}`);

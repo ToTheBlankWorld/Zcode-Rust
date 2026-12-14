@@ -20,6 +20,11 @@ export default function App() {
   const [usage, setUsage] = useState({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
   const [toolArg, setToolArg] = useState("{}");
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
+  const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("zcode-theme", theme);
+  }, [theme]);
   const [toolOut, setToolOut] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -105,6 +110,7 @@ export default function App() {
     <div className="layout">
       <aside className="sidebar">
         <h1>Zcode-Rust</h1>
+        <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="toggle theme">{theme === "dark" ? "☀ Light" : "☾ Dark"}</button>
         <p className="muted">{status}</p>
         <button onClick={newSession}>+ New session</button>
         <div className="session-list">

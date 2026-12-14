@@ -1,29 +1,37 @@
 # Parity Matrix
 
-"Verified" = automated test or built artifact in this repo.
+"Verified" = automated test or an actually-launched artifact in this repo.
 
 | Capability | Status | Evidence |
 | --- | --- | --- |
-| Streaming chat (mock) | Verified | `mock_streams_and_echoes`, server `health_and_mock_chat` |
-| Agent tool loop | Verified | `tool_loop_writes_file_then_final` |
-| Approval flow (allow/deny/session/expire) | Verified | tools `approval_*`, agent `approval_event_allows_write_in_ask_mode`, persistence approvals |
-| Risk classification | Verified | `risk_classification` (critical/high/medium/low) |
-| Path confinement | Verified | `write_and_read_confined` |
-| Unique-edit guard | Verified | `edit_requires_unique` |
-| SQLite round-trip + v2 approvals | Verified | `crud_roundtrip` |
-| Context compaction | Verified | `compaction_omits_middle_and_never_starts_with_tool_result` |
-| Interactive PTY echo/kill/confinement | Verified | `interactive_echo_round_trip`, `cwd_escape_rejected` |
-| Terminal HTTP lifecycle | Verified | server `health_and_mock_chat` (create/list/input/kill) |
-| MCP stdio handshake/list/call | Verified | `stdio_handshake_list_and_call` (fake python server), `loads_original_style_configs` |
-| Plugins/skills discovery | Verified | `discovers_plugins_skills_and_diagnostics`, `disabled_items_are_marked` |
-| Git checkpoint/restore/worktree | Verified | `git_checkpoint_and_restore` (temp repo) |
-| Subagent orchestration + concurrency cap | Verified | `subagents_bounded_parallel_echo`, `subagent_read_only_denies_writes` |
-| Remote lease/heartbeat/replay/ack | Verified | `remote_lease_heartbeat_replay_ack` |
+| Streaming chat (mock) | Verified | `mock_streams_and_echoes`, server tests |
+| Agent tool loop + compaction | Verified | agent tests incl. `compaction_*` |
+| E2E coding workflows (understand/feature/bugfix/approval/git/recovery/subagent) | Verified | `crates/zcode-agent/tests/e2e_workflows.rs` (7 scenarios, temp repos) |
+| Approval flow (allow/deny/session/expire/risk) | Verified | tools + agent + E2E tests |
+| Path confinement / unique-edit | Verified | tools tests |
+| Interactive PTY echo/resize/kill/confinement | Verified | terminal tests (real ConPTY shell) |
+| Terminal HTTP lifecycle | Verified | server test |
+| MCP stdio handshake/list/call + manager | Verified | fake python server tests |
+| MCP Streamable HTTP handshake/list/call + session header | Verified | fake Axum server test `http_transport_handshake_list_and_call` |
+| MCP URL validation (metadata/creds) | Verified | `http_url_validation_blocks_metadata_and_credentials` |
+| Plugin discovery + permissioned subprocess exec/timeout | Verified | extensions + tools tests |
+| Unpermissioned plugin tools dropped | Verified | `unpermissioned_plugin_tools_are_dropped` |
+| Git checkpoint/restore/worktree/commit | Verified | temp-repo tests |
+| Subagents + concurrency cap + read-only | Verified | agent tests + server endpoints test |
+| Remote lease/heartbeat/replay/ack + dedup | Verified | server tests |
+| Multi-host execution routing A→B + dead-host 502 | Verified | `multi_host_routing_and_dedup` (two real servers) |
+| Browser fetch + SSRF block | Verified | `browser_fetch_local_and_ssrf_block` |
 | File watcher events | Verified | `file_watcher_emits_events` |
-| Subagent HTTP endpoints | Verified | `subagent_endpoints_mock` |
-| Frontend production build | Verified | `npm --prefix frontend run build` |
-| Tauri desktop compile | Verified | `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml` |
-| Provider health/complete | Verified (trait defaults) | mock `list_models`/`health` paths in provider tests |
-| Plugins code execution / marketplace | Unsupported | By design (trust model) — discovery only |
-| Account/OAuth/keyring | Unsupported | Env keys only |
-| CUA/browser/voice/bots | Unsupported | Out of scope |
+| Credentials: memory/env resolution | Verified | provider credential tests |
+| Credentials: real Windows Credential Manager | Verified (gated) | `ZCODE_TEST_KEYRING=1 cargo test -p zcode-provider keyring_roundtrip` passes on Windows |
+| Provider retry + reasoning/structured passthrough | Verified | fake OpenAI server test (429→200) |
+| CLI TUI state machine + non-TTY fallback | Verified | cli tests + live fallback run |
+| Desktop debug launch (window/backend/shutdown) | Verified | launched `zcode-desktop.exe`; screenshot `screenshots/windows-desktop.png` |
+| Desktop release launch (embedded UI, server ok) | Verified | launched release exe; `screenshots/windows-release.png` |
+| NSIS install → launch → uninstall | Verified | silent install/uninstall exit 0, installed app healthy |
+| Frontend production build | Verified | `npm run build` |
+| Live provider round-trip | **Unverified** | No credentials in this environment (mock used) |
+| Plugin network isolation | Unsupported | Subprocess tools have env/timeout/cwd limits; network NOT isolated |
+| Account/OAuth/keyring-login flows | Unsupported | Env/keyring-held API keys only |
+| CUA / browser screenshots / voice / bots | Unsupported | Out of scope |
+| Signed installer / auto-update | Unsupported | NSIS builds unsigned; no updater configured |

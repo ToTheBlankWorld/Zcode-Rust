@@ -318,7 +318,7 @@
       </table>
       <button class="copy-btn" id="copy-sha" type="button">Copy installer SHA-256</button>
     </div>
-    <p class="mono" id="sha" style="margin-top:14px;color:var(--ink-faint)">SHA-256&nbsp;&nbsp;3480701F55AF4D43A0455C632045B45D898B9B167366A95F52450A93CF201C08</p>
+    <p class="mono" id="sha" style="margin-top:14px;color:var(--ink-faint)">SHA-256&nbsp;&nbsp;375420E04DE73EA6B17322ECA12AA1D5B52A1196A2A5816F9E5B30970557A1F9</p>
     <p class="mono" id="copy-status" role="status" aria-live="polite" style="color:var(--rust-deep)"></p>
   </section>
 
@@ -378,7 +378,7 @@
   var status = document.getElementById("copy-status");
   if (btn) {
     btn.addEventListener("click", function () {
-      var sha = "3480701F55AF4D43A0455C632045B45D898B9B167366A95F52450A93CF201C08";
+      var sha = "375420E04DE73EA6B17322ECA12AA1D5B52A1196A2A5816F9E5B30970557A1F9";
       function done(ok) { status.textContent = ok ? "SHA-256 copied to clipboard." : "Copy failed — select the hash above manually."; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(sha).then(function () { done(true); }, function () { done(false); });

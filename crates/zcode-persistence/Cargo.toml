@@ -1,0 +1,13 @@
+[package]
+name = "zcode-persistence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+uuid = { version = "1", features = ["v4"] }
+zcode-core = { path = "../zcode-core" }

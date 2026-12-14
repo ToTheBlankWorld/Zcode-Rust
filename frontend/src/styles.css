@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   color-scheme: dark;
   /* ZCode Zai Dark tokens (measured): page neutral-900, sidebar neutral-950,

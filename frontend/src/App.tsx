@@ -9,8 +9,11 @@ import FileExplorer from "./FileExplorer";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader,
 } from "./icons";
+import { Button } from "./components/ui/button";
+import { Badge } from "./components/ui/badge";
+import { Skeleton } from "./components/ui/skeleton";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; }
 
@@ -95,6 +98,7 @@ export default function App() {
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
   const [paneTab, setPaneTab] = useState<PaneTab>(null);
   const [searchQ, setSearchQ] = useState("");
+  const [booted, setBooted] = useState(false);
   const [profiles, setProfiles] = useState<any[]>([]);
   const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
   const [hist, setHist] = useState<string[]>([]);
@@ -166,7 +170,7 @@ export default function App() {
         await refreshSessions();
         const list = (await api.sessions()).sessions;
         if (list[0]) await loadSession(list[0].id);
-      } catch { setStatus("offline — start the Rust server (zcode-rust serve)"); }
+      } catch { setStatus("offline — start the Rust server (zcode-rust serve)"); } finally { setBooted(true); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -320,7 +324,14 @@ export default function App() {
               ))}
             </div>
           ))}
-          {sessions.length === 0 && <p className="muted pad">No tasks yet.</p>}
+          {!booted && (
+            <div className="pad" aria-label="Loading conversations">
+              <Skeleton className="mb-2 h-8 w-full" />
+              <Skeleton className="mb-2 h-8 w-4/5" />
+              <Skeleton className="h-8 w-3/5" />
+            </div>
+          )}
+          {booted && sessions.length === 0 && <p className="muted pad">No tasks yet.</p>}
           {sessions.length > 0 && grouped.length === 0 && <p className="muted pad">No tasks match “{searchQ}”.</p>}
         </div>
         <div className="sidebar-foot">
@@ -341,13 +352,13 @@ export default function App() {
           )}
           {pendingApprovals.map((a) => (
             <article key={a.id} className="msg approval-card">
-              <header>Approval required · {a.tool} · risk: {a.risk}</header>
+              <header className="flex items-center gap-2">Approval required · {a.tool} <Badge tone={a.risk === "critical" || a.risk === "high" ? "danger" : a.risk === "medium" ? "rust" : "ok"}>{a.risk} risk</Badge></header>
               <p>{a.reason}</p>
               <pre>{JSON.stringify(a.arguments, null, 2)}</pre>
               <div className="approval-actions">
-                <button onClick={() => void decide(a.id, "allow_once")}>Allow once</button>
-                <button onClick={() => void decide(a.id, "allow_session")}>Allow for session</button>
-                <button className="danger" onClick={() => void decide(a.id, "deny")}>Deny</button>
+                <Button onClick={() => void decide(a.id, "allow_once")}>Allow once</Button>
+                <Button variant="outline" onClick={() => void decide(a.id, "allow_session")}>Allow for session</Button>
+                <Button variant="danger" onClick={() => void decide(a.id, "deny")}>Deny</Button>
               </div>
             </article>
           ))}
@@ -357,7 +368,7 @@ export default function App() {
               {m.role === "assistant" ? renderRich(m.content) : <pre>{m.content}</pre>}
             </article>
           ))}
-          {busy && <p className="thinking">Thinking…</p>}
+          {busy && <p className="thinking flex items-center gap-2"><IconLoader className="animate-spin" /> Thinking…</p>}
           <div ref={bottomRef} />
         </div>
 
@@ -381,14 +392,15 @@ export default function App() {
                 <option value="full">Full access</option>
               </select>
               <span className="spacer" />
+              <Badge tone="rust" className="hidden lg:inline-flex">{providerKind}</Badge>
               <input className="model-input" value={model} onChange={(e) => setModel(e.target.value)} list="model-list" aria-label="Model" />
               <datalist id="model-list">
                 {profiles.map((p: any) => p.model).filter(Boolean).map((m: string) => <option key={m} value={m} />)}
               </datalist>
               {usage.total_tokens > 0 && <span className="muted usage">{usage.total_tokens} tok</span>}
               {busy
-                ? <button type="button" className="send-btn" onClick={() => void cancel()} title="Cancel"><IconX /></button>
-                : <button type="submit" className="send-btn" title="Send"><IconSend /></button>}
+                ? <Button type="button" variant="primary" size="icon" className="rounded-full send-btn" onClick={() => void cancel()} title="Cancel" aria-label="Cancel"><IconX /></Button>
+                : <Button type="submit" variant="primary" size="icon" className="rounded-full send-btn" title="Send" aria-label="Send"><IconSend /></Button>}
             </div>
           </form>
           {empty && (

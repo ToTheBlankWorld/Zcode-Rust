@@ -11,15 +11,15 @@ milestone, 🚫 = blocked by external requirement (documented).
 | Mock provider integration | ✅ |
 | Real provider integration | 🚫 no API keys in env (gated tests skip safely; doctor reports auth status) |
 | MCP stdio + Streamable HTTP | ✅ |
-| Plugin permissions enforced | ⏳ H2 |
+| Plugin permissions enforced | ✅ |
 | Plugin network isolation | 🚫 OS-level isolation not available; capability default-deny (H2) + documented residual risk |
 | Credential storage (OS keyring) | ✅ Windows CM verified |
-| CLI interactive approvals | ⏳ H4 |
-| Remote execution authenticated + tested | ⏳ H3 (401 tests) |
-| Browser safely bounded (SSRF, redirects) | ⏳ H3 (redirect revalidation) |
+| CLI interactive approvals | ✅ |
+| Remote execution authenticated + tested | ✅ |
+| Browser safely bounded (SSRF, redirects) | ✅ |
 | Installer install/upgrade/uninstall + data preservation | ⏳ H6 (fresh install ✅ previously) |
-| Update signatures validated | ⏳ H5 (test-key pipeline; production key = external) |
-| Release automation (CI build + checksums) | ⏳ H5 |
+| Update signatures validated | ✅ pipeline (throwaway-key sign verified locally; production key = external blocker) |
+| Release automation (CI build + checksums) | ✅ (.github/workflows/release.yml) |
 | Signed installer | 🚫 no Authenticode cert in env |
 | Security checks (fmt/clippy/audit CI) | ✅ locally; audit in CI |
 | Documentation accurate | ⏳ H7 |

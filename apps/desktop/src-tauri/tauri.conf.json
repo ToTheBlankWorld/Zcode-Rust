@@ -10,5 +10,13 @@
     "frontendDist": "../../../frontend/dist"
   },
   "app": { "windows": [{ "title": "Zcode-Rust", "width": 1280, "height": 800 }] },
-  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico"] }
+  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico"], "createUpdaterArtifacts": true },
+  "plugins": {
+    "updater": {
+      "active": false,
+      "endpoints": ["https://updates.invalid/zcode/latest.json"],
+      "dialog": false,
+      "pubkey": ""
+    }
+  }
 }

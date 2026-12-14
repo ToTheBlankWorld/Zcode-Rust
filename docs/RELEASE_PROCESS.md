@@ -33,3 +33,38 @@ User data (%APPDATA%\zcode-rust\zcode-rust.db, config) lives outside the
 install directory and survives uninstall/upgrade. The installer is
 **unsigned** (no code-signing certificate available here) and no auto-updater
 is configured — do not describe it as signed.
+
+## Signing (Authenticode) — owner action required
+
+The installer produced by CI/local builds is **unsigned** until the
+release owner provides a code-signing certificate. To sign:
+
+1. Export the certificate as `.pfx`, base64-encode it, and set GitHub
+   secrets `WINDOWS_CERTIFICATE` + `WINDOWS_CERTIFICATE_PASSWORD`.
+2. `release.yml` then decodes it on the runner, runs
+   `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256`
+   over the exe + installer, verifies with `signtool verify /pa`, and
+   deletes the `.pfx`. Secrets never enter the repo.
+3. Verify locally with `Get-AuthenticodeSignature <installer>` before
+   publishing. Never ship a self-signed cert claiming production trust.
+
+## Secure auto-updates (Tauri updater)
+
+- Mechanism: `tauri-plugin-updater` — Ed25519 signature verification is
+  enforced natively against the configured `pubkey` before any install;
+  endpoints must be HTTPS. The shipped `tauri.conf.json` has the updater
+  **disabled** (`active: false`, empty pubkey) because no production key
+  exists yet — checks report "not configured" instead of trusting anything.
+- To enable: generate a keypair (`npx @tauri-apps/cli signer generate`),
+  put the **public** key in `plugins.updater.pubkey`, set a real HTTPS
+  `endpoints` URL serving `latest.json`, store the private key only as
+  the CI secret `TAURI_SIGNING_PRIVATE_KEY` (+ password). CI (`.github/
+  workflows/release.yml`) then builds signed updater artifacts and the
+  workflow asserts checksums; `docs/RELEASE_HARDENING_STATUS.md` records
+  the local throwaway-key pipeline test (generate → sign → verify-by-plugin
+  design) performed during hardening.
+- Channels: stable = `https://…/zcode/latest.json`; preview = a separate
+  endpoint file/version line (owner-defined). Rollback = publish a fixed
+  higher version; downgrades are rejected by the updater's version check.
+- UI: sidebar "Check for updates" drives check → download (progress) →
+  install → relaunch; failures surface as text, never silent.

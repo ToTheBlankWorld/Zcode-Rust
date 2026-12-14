@@ -55,6 +55,12 @@ async fn start_backend(workspace: String, port: u16) -> std::result::Result<Stri
 fn main() {
     let port: u16 = std::env::var("ZCODE_DESKTOP_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(3030);
     tauri::Builder::default()
+        // Secure updater: signature verification is enforced by the plugin
+        // against the configured pubkey. Shipped disabled (active=false in
+        // tauri.conf) until the release owner provides production pubkey +
+        // HTTPS endpoint — unsigned updates are never accepted.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(move |_app| {
             // Auto-start the embedded backend so the UI is functional on
             // first paint (previously the frontend never invoked the

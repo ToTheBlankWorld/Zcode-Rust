@@ -112,6 +112,9 @@ pub struct Session {
     pub title: String,
     pub workspace: String,
     pub model: String,
+    /// Remote host this session is routed to (None = local execution).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
     pub messages: Vec<Message>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -126,6 +129,7 @@ impl Session {
             title: "New session".into(),
             workspace: workspace.into(),
             model: model.into(),
+            host_id: None,
             messages: Vec::new(),
             created_at: t,
             updated_at: t,

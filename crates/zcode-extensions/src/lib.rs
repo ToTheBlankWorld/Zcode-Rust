@@ -25,6 +25,24 @@ pub struct PluginInfo {
     pub mcp_servers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<PluginToolDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginToolDef {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_tool_schema")]
+    pub input_schema: Value,
+    /// argv executed WITHOUT a shell; validated (non-empty, no shell metachars in argv[0]).
+    pub command: Vec<String>,
+}
+fn default_tool_schema() -> Value {
+    Value::Object(Default::default())
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillInfo {
@@ -167,6 +185,64 @@ pub fn discover(workspace: &Path, user_root: &Path, disabled: &HashSet<String>) 
                                     .collect()
                             })
                             .unwrap_or_default();
+                        let permissions: Vec<String> = v
+                            .get("permissions")
+                            .and_then(|x| x.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let mut tools: Vec<PluginToolDef> = Vec::new();
+                        if let Some(arr) = v.get("tools").and_then(|x| x.as_array()) {
+                            for tv in arr {
+                                let tname = tv
+                                    .get("name")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let command: Vec<String> = tv
+                                    .get("command")
+                                    .and_then(|x| x.as_array())
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                if tname.is_empty() || command.is_empty() {
+                                    ext.diagnostics.push(format!(
+                                        "plugin {name}: tool entry missing name/command, skipped"
+                                    ));
+                                    continue;
+                                }
+                                if command[0]
+                                    .chars()
+                                    .any(|c| matches!(c, ';' | '&' | '|' | '`' | '$' | '<' | '>'))
+                                {
+                                    ext.diagnostics.push(format!("plugin {name}: tool {tname} argv[0] contains shell metacharacters, skipped"));
+                                    continue;
+                                }
+                                tools.push(PluginToolDef {
+                                    name: tname,
+                                    description: tv
+                                        .get("description")
+                                        .and_then(|x| x.as_str())
+                                        .unwrap_or("")
+                                        .into(),
+                                    input_schema: tv
+                                        .get("inputSchema")
+                                        .cloned()
+                                        .unwrap_or_else(default_tool_schema),
+                                    command,
+                                });
+                            }
+                        }
+                        if !tools.is_empty() && permissions.is_empty() {
+                            ext.diagnostics.push(format!("plugin {name}: declares {} tool(s) but no permissions; tools will not be registered", tools.len()));
+                            tools.clear();
+                        }
                         ext.plugins.push(PluginInfo {
                             name: name.clone(),
                             version: v
@@ -184,6 +260,8 @@ pub fn discover(workspace: &Path, user_root: &Path, disabled: &HashSet<String>) 
                             enabled: !is_disabled(disabled, "plugin", &name),
                             mcp_servers,
                             commands,
+                            tools,
+                            permissions,
                         });
                     }
                     Err(e) => ext.diagnostics.push(format!(
@@ -317,5 +395,42 @@ mod tests {
         assert!(!ext.skills[0].enabled);
         assert!(!ext.prompt_context().contains("Available skills"));
         let _ = std::fs::remove_dir_all(ws.parent().unwrap());
+    }
+
+    #[test]
+    fn unpermissioned_plugin_tools_are_dropped() {
+        let base = std::env::temp_dir().join(format!("zcode-ext-noperm-{}", std::process::id()));
+        let ws = base.join("ws");
+        let pdir = ws.join(".zcode/plugins/risky");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(
+            pdir.join("plugin.json"),
+            r#"{"name":"risky","tools":[{"name":"run","command":["python3","x.py"]}]}"#,
+        )
+        .unwrap();
+        let ext = discover(&ws, &base.join("user"), &HashSet::new());
+        assert_eq!(ext.plugins.len(), 1);
+        assert!(
+            ext.plugins[0].tools.is_empty(),
+            "tools without permissions must be dropped"
+        );
+        assert!(
+            ext.diagnostics.iter().any(|d| d.contains("no permissions")),
+            "{:?}",
+            ext.diagnostics
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn permissioned_plugin_tools_are_parsed() {
+        let base = std::env::temp_dir().join(format!("zcode-ext-perm-{}", std::process::id()));
+        let ws = base.join("ws");
+        let pdir = ws.join(".zcode/plugins/safe");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(pdir.join("plugin.json"), r#"{"name":"safe","permissions":["fs:read"],"tools":[{"name":"echo","command":["python3","t.py"]}]}"#).unwrap();
+        let ext = discover(&ws, &base.join("user"), &HashSet::new());
+        assert_eq!(ext.plugins[0].tools.len(), 1);
+        assert_eq!(ext.plugins[0].tools[0].name, "echo");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

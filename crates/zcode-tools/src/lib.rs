@@ -101,6 +101,12 @@ pub fn classify_risk(tool: &str, args: &Value) -> (RiskLevel, String) {
     if tool.starts_with("mcp__") {
         return (RiskLevel::High, "external MCP tool execution".into());
     }
+    if tool.starts_with("plugin__") {
+        return (RiskLevel::High, "plugin subprocess execution".into());
+    }
+    if tool == "browser_fetch" {
+        return (RiskLevel::High, "network fetch (SSRF-guarded)".into());
+    }
     match tool {
         "write_file" | "edit_file" => (RiskLevel::Medium, "modifies workspace files".into()),
         "git" => match args.get("op").and_then(|v| v.as_str()).unwrap_or("") {
@@ -307,6 +313,11 @@ pub struct ToolContext {
     pub timeout_secs: u64,
     pub cancel: CancelToken,
     pub approver: Option<Arc<dyn Approver>>,
+    /// Optional audit sink receiving structured JSON events (plugin/browser).
+    pub audit: Option<Arc<dyn Fn(Value) + Send + Sync>>,
+    /// Allow browser_fetch / network tools to reach private addresses
+    /// (default false; SSRF guard blocks private/loopback/link-local).
+    pub allow_private_network: bool,
 }
 impl ToolContext {
     pub fn new(workspace: PathBuf) -> Self {
@@ -317,6 +328,10 @@ impl ToolContext {
             timeout_secs: 120,
             cancel: CancelToken::new(),
             approver: None,
+            audit: None,
+            allow_private_network: std::env::var("ZCODE_BROWSER_ALLOW_PRIVATE")
+                .map(|v| v == "1")
+                .unwrap_or(false),
         }
     }
     async fn gate(
@@ -993,6 +1008,238 @@ impl Tool for McpBridgeTool {
     }
 }
 
+/// Restricted subprocess plugin tool. Isolation actually enforced here:
+/// argv execution with NO shell, cwd confined to the plugin directory,
+/// scrubbed environment (PATH + SystemRoot only), 10s default timeout with
+/// kill-on-timeout, 64 KiB stdout cap, stdin JSON in / stdout JSON out.
+/// Network access is NOT isolated (documented residual risk); execution
+/// still passes the normal approval gate.
+pub struct PluginTool {
+    pub plugin: String,
+    pub def: zcode_extensions::PluginToolDef,
+    pub plugin_dir: PathBuf,
+    pub timeout_secs: u64,
+}
+#[async_trait::async_trait]
+impl Tool for PluginTool {
+    fn name(&self) -> &str {
+        &self.def.name
+    }
+    fn description(&self) -> &str {
+        &self.def.description
+    }
+    fn schema(&self) -> Value {
+        self.def.input_schema.clone()
+    }
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: format!("plugin__{}__{}", self.plugin, self.def.name),
+            description: self.def.description.clone(),
+            parameters: self.def.input_schema.clone(),
+        }
+    }
+    async fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value> {
+        ctx.cancel.check()?;
+        let full_name = format!("plugin__{}__{}", self.plugin, self.def.name);
+        ctx.require_bash_args(&full_name, &args).await?;
+        let cwd =
+            std::fs::canonicalize(&self.plugin_dir).map_err(|e| CoreError::Tool(e.to_string()))?;
+        let mut cmd = tokio::process::Command::new(&self.def.command[0]);
+        cmd.args(&self.def.command[1..])
+            .current_dir(&cwd)
+            .env_clear()
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        if let Ok(path) = std::env::var("PATH") {
+            cmd.env("PATH", path);
+        }
+        #[cfg(windows)]
+        if let Ok(sr) = std::env::var("SystemRoot") {
+            cmd.env("SystemRoot", sr);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| CoreError::Tool(format!("plugin spawn failed: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            let payload = args.to_string();
+            let _ = stdin.write_all(payload.as_bytes()).await;
+        }
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(self.timeout_secs.max(1)),
+            child.wait_with_output(),
+        )
+        .await;
+        let (ok, output, ms) = match out {
+            Ok(Ok(o)) => {
+                let stdout = truncate(&String::from_utf8_lossy(&o.stdout), 65_536);
+                let parsed: Value =
+                    serde_json::from_str(&stdout).unwrap_or_else(|_| json!({"text": stdout}));
+                (
+                    o.status.success(),
+                    json!({"plugin": self.plugin, "tool": self.def.name, "exit_code": o.status.code(), "output": parsed, "stderr": truncate(&String::from_utf8_lossy(&o.stderr), 4096)}),
+                    self.timeout_secs * 1000,
+                )
+            }
+            Ok(Err(e)) => (
+                false,
+                json!({"plugin": self.plugin, "tool": self.def.name, "error": e.to_string()}),
+                0,
+            ),
+            Err(_) => (
+                false,
+                json!({"plugin": self.plugin, "tool": self.def.name, "error": format!("plugin tool timed out after {}s (killed)", self.timeout_secs)}),
+                self.timeout_secs * 1000,
+            ),
+        };
+        if let Some(audit) = &ctx.audit {
+            audit(
+                json!({"kind": "plugin_execute", "plugin": self.plugin, "tool": self.def.name, "ok": ok, "duration_ms_approx": ms, "ts": zcode_core::now_ms()}),
+            );
+        }
+        Ok(output)
+    }
+}
+
+fn ip_is_blocked(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 0x40
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+async fn assert_url_allowed(url: &str, allow_private: bool) -> Result<reqwest::Url> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| CoreError::InvalidInput(format!("invalid url: {e}")))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(CoreError::InvalidInput(
+            "url must be http:// or https://".into(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CoreError::InvalidInput(
+            "urls with embedded credentials are rejected".into(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| CoreError::InvalidInput("url has no host".into()))?
+        .to_string();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    if !allow_private {
+        // Resolve and reject if ANY address is non-public (SSRF guard).
+        // Residual DNS-rebinding risk remains inherent to name resolution.
+        match tokio::net::lookup_host((host.as_str(), port)).await {
+            Ok(addrs) => {
+                for addr in addrs {
+                    if ip_is_blocked(addr.ip()) {
+                        return Err(CoreError::PermissionDenied(format!(
+                            "url host {host} resolves to a non-public address ({})",
+                            addr.ip()
+                        )));
+                    }
+                }
+            }
+            Err(e) => {
+                return Err(CoreError::Tool(format!(
+                    "dns resolution failed for {host}: {e}"
+                )))
+            }
+        }
+    }
+    Ok(parsed)
+}
+fn extract_title(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    if let Some(start) = lower.find("<title") {
+        if let Some(gt) = lower[start..].find('>') {
+            let content_start = start + gt + 1;
+            if let Some(end) = lower[content_start..].find("</title>") {
+                return html[content_start..content_start + end]
+                    .trim()
+                    .chars()
+                    .take(200)
+                    .collect();
+            }
+        }
+    }
+    String::new()
+}
+fn html_to_text(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0usize;
+    while i < html.len() {
+        if html.as_bytes()[i] == b'<' {
+            let mut handled = false;
+            for tag in ["<script", "<style"] {
+                if lower[i..].starts_with(tag) {
+                    let close = format!("</{}", &tag[1..]);
+                    if let Some(end) = lower[i..].find(&close) {
+                        i += end + close.len();
+                        handled = true;
+                    }
+                }
+            }
+            if handled {
+                continue;
+            }
+            match html[i..].find('>') {
+                Some(gt) => {
+                    i += gt + 1;
+                    out.push(' ');
+                }
+                None => break,
+            }
+        } else {
+            let next = html[i..].find('<').map(|o| i + o).unwrap_or(html.len());
+            out.push_str(&html[i..next]);
+            i = next;
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+simple_tool!(BrowserFetchTool, "browser_fetch", "Fetch a public http(s) URL and return its text content (scripts stripped). Network access requires approval; private/loopback addresses are blocked by default (SSRF guard).",
+    obj_schema(json!({"url":{"type":"string"}}), &["url"]), args, ctx, {
+        ctx.cancel.check()?;
+        ctx.require_bash_args("browser_fetch", &args).await?;
+        let url = assert_url_allowed(&arg_str(&args, "url")?, ctx.allow_private_network).await?;
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::limited(5)).build()
+            .map_err(|e| CoreError::Tool(e.to_string()))?;
+        let resp = client.get(url.clone()).header("user-agent", "zcode-rust/0.1 browser_fetch").send().await
+            .map_err(|e| CoreError::Tool(format!("fetch failed: {e}")))?;
+        let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
+        let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let bytes = resp.bytes().await.map_err(|e| CoreError::Tool(e.to_string()))?;
+        let truncated = bytes.len() > 1_000_000;
+        let slice = &bytes[..bytes.len().min(1_000_000)];
+        let raw = String::from_utf8_lossy(slice).to_string();
+        let (title, text) = if ctype.contains("html") || raw.trim_start().starts_with('<') {
+            (extract_title(&raw), html_to_text(&raw))
+        } else {
+            (String::new(), raw.clone())
+        };
+        if let Some(audit) = &ctx.audit {
+            audit(json!({"kind": "browser_fetch", "url": final_url.clone(), "status": status, "ts": zcode_core::now_ms()}));
+        }
+        Ok(json!({"url": final_url, "status": status, "content_type": ctype, "title": title, "truncated": truncated, "text": truncate(&text, 16_384)}))
+    });
+
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: HashMap<String, Arc<dyn Tool>>,
@@ -1039,6 +1286,7 @@ pub fn default_registry() -> ToolRegistry {
     r.register(Arc::new(GrepTool));
     r.register(Arc::new(BashTool));
     r.register(Arc::new(GitTool));
+    r.register(Arc::new(BrowserFetchTool));
     r
 }
 
@@ -1281,5 +1529,118 @@ mod tests {
         );
         assert_eq!(classify_risk("write_file", &json!({})).0, RiskLevel::Medium);
         assert_eq!(classify_risk("read_file", &json!({})).0, RiskLevel::Low);
+    }
+
+    #[tokio::test]
+    async fn plugin_tool_executes_restricted_subprocess() {
+        let dir = std::env::temp_dir().join(format!("zcode-plugin-tool-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool.py");
+        std::fs::write(&script, "import sys,json\nargs=json.load(sys.stdin)\nprint(json.dumps({'echo': args.get('text','')}))\n").unwrap();
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let tool = PluginTool {
+            plugin: "demo".into(),
+            def: zcode_extensions::PluginToolDef {
+                name: "echo".into(),
+                description: "echo tool".into(),
+                input_schema: json!({"type": "object"}),
+                command: vec![python.into(), script.to_string_lossy().to_string()],
+            },
+            plugin_dir: dir.clone(),
+            timeout_secs: 10,
+        };
+        assert_eq!(tool.spec().name, "plugin__demo__echo");
+        let mut ctx = ToolContext::new(dir.clone());
+        ctx.permission_mode = PermissionMode::WorkspaceWrite;
+        let out = tool
+            .execute(json!({"text": "plugin-hello"}), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(out["output"]["echo"], "plugin-hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn plugin_tool_timeout_kills() {
+        let dir = std::env::temp_dir().join(format!("zcode-plugin-timeout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("slow.py");
+        std::fs::write(
+            &script,
+            "import time,sys,json\nsys.stdin.read()\ntime.sleep(30)\nprint('{}')\n",
+        )
+        .unwrap();
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let tool = PluginTool {
+            plugin: "demo".into(),
+            def: zcode_extensions::PluginToolDef {
+                name: "slow".into(),
+                description: "slow".into(),
+                input_schema: json!({"type": "object"}),
+                command: vec![python.into(), script.to_string_lossy().to_string()],
+            },
+            plugin_dir: dir.clone(),
+            timeout_secs: 1,
+        };
+        let mut ctx = ToolContext::new(dir.clone());
+        ctx.permission_mode = PermissionMode::WorkspaceWrite;
+        let started = std::time::Instant::now();
+        let out = tool.execute(json!({}), &ctx).await.unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(
+            out["error"].as_str().unwrap_or("").contains("timed out"),
+            "{out}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn browser_fetch_local_and_ssrf_block() {
+        use axum::response::IntoResponse;
+        async fn handler() -> impl IntoResponse {
+            axum::response::Response::builder()
+                .status(200)
+                .header("content-type", "text/html")
+                .body(axum::body::Body::from("<html><head><title>Test Page</title><script>evil()</script></head><body><h1>Hello</h1><p>visible text</p></body></html>"))
+                .unwrap()
+        }
+        let app = axum::Router::new().route("/", axum::routing::get(handler));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let reg = default_registry();
+        let dir = std::env::temp_dir().join(format!("zcode-browser-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ctx = ToolContext::new(dir.clone());
+        ctx.permission_mode = PermissionMode::WorkspaceWrite;
+        ctx.allow_private_network = true;
+        let out = reg
+            .execute(
+                "browser_fetch",
+                json!({"url": format!("http://{addr}/")}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["title"], "Test Page");
+        assert!(out["text"].as_str().unwrap().contains("visible text"));
+        assert!(!out["text"].as_str().unwrap().contains("evil"));
+        // SSRF guard: loopback blocked when allow_private is false
+        let mut ctx2 = ToolContext::new(dir.clone());
+        ctx2.permission_mode = PermissionMode::WorkspaceWrite;
+        let blocked = reg
+            .execute(
+                "browser_fetch",
+                json!({"url": format!("http://{addr}/")}),
+                &ctx2,
+            )
+            .await;
+        assert!(
+            blocked.is_err(),
+            "loopback fetch should be blocked: {blocked:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

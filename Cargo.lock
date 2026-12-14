@@ -2550,11 +2550,14 @@ name = "zcode-tools"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "zcode-core",
+ "zcode-extensions",
  "zcode-mcp",
 ]
 

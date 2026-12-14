@@ -12,3 +12,8 @@ thiserror.workspace = true
 async-trait.workspace = true
 zcode-core = { path = "../zcode-core" }
 zcode-mcp = { path = "../zcode-mcp" }
+zcode-extensions = { path = "../zcode-extensions" }
+reqwest.workspace = true
+
+[dev-dependencies]
+axum.workspace = true

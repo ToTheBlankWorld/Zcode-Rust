@@ -28,6 +28,7 @@ pub struct AgentRuntime {
     pub approver: Option<Arc<dyn Approver>>,
     pub mcp: Option<Arc<zcode_mcp::McpManager>>,
     pub extension_context: String,
+    pub audit_sink: Option<Arc<dyn Fn(serde_json::Value) + Send + Sync>>,
 }
 
 fn message_chars(m: &Message) -> usize {
@@ -111,6 +112,7 @@ impl AgentRuntime {
             approver: None,
             mcp: None,
             extension_context: String::new(),
+            audit_sink: None,
         }
     }
     pub fn with_approver(mut self, approver: Arc<dyn Approver>) -> Self {
@@ -157,6 +159,25 @@ impl AgentRuntime {
     ) {
         let ext = zcode_extensions::discover(std::path::Path::new(workspace), user_root, disabled);
         self.extension_context = ext.prompt_context();
+        // Register permissioned plugin subprocess tools (unpermissioned
+        // tools were already dropped with a diagnostic by discovery).
+        for plugin in ext.plugins.iter().filter(|pl| pl.enabled) {
+            let Some(dir) = std::path::Path::new(&plugin.path)
+                .parent()
+                .map(|p| p.to_path_buf())
+            else {
+                continue;
+            };
+            for def in &plugin.tools {
+                self.tools
+                    .register(std::sync::Arc::new(zcode_tools::PluginTool {
+                        plugin: plugin.name.clone(),
+                        def: def.clone(),
+                        plugin_dir: dir.clone(),
+                        timeout_secs: 10,
+                    }));
+            }
+        }
     }
     fn tool_context(&self, workspace: &str) -> ToolContext {
         let mut ctx = ToolContext::new(std::path::PathBuf::from(workspace));
@@ -164,6 +185,7 @@ impl AgentRuntime {
         ctx.timeout_secs = self.config.tool_timeout_secs;
         ctx.approved_tools = self.approved_tools.clone();
         ctx.approver = self.approver.clone();
+        ctx.audit = self.audit_sink.clone();
         ctx
     }
     #[allow(unused_assignments)]
@@ -418,6 +440,7 @@ impl AgentRuntime {
             }
         }
         sub.extension_context = self.extension_context.clone();
+        sub.audit_sink = self.audit_sink.clone();
         let mut sess = Session::new(
             sub_ws.clone(),
             req.model

@@ -37,6 +37,7 @@ pub struct AppState {
     pub acks: Arc<Mutex<std::collections::HashMap<String, u64>>>,
     pub file_events: broadcast::Sender<String>,
     pub credentials: Arc<dyn CredentialStore>,
+    pub audit_log: Arc<std::sync::Mutex<Vec<Value>>>,
     pub auth_token: Option<String>,
 }
 impl AppState {
@@ -62,6 +63,16 @@ impl AppState {
             &self.config.data_dir,
             &disabled,
         );
+        {
+            let log = self.audit_log.clone();
+            rt.audit_sink = Some(std::sync::Arc::new(move |v: Value| {
+                let mut guard = log.lock().unwrap();
+                if guard.len() > 500 {
+                    guard.remove(0);
+                }
+                guard.push(v);
+            }));
+        }
         rt
     }
     pub fn check_auth(
@@ -95,6 +106,8 @@ pub struct ChatBody {
 }
 #[derive(Deserialize)]
 pub struct SessionBody {
+    #[serde(default)]
+    pub host_id: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
     #[serde(default)]
@@ -169,6 +182,7 @@ async fn create_session(
             .clone()
             .unwrap_or_else(|| st.config.model.clone()),
     );
+    s.host_id = body.host_id.clone();
     if let Some(t) = body.title {
         s.title = t;
     }
@@ -824,10 +838,14 @@ pub struct HostRecord {
     pub registered_at: i64,
     pub last_heartbeat: i64,
     pub lease_expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_url: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct HostRegisterBody {
     pub name: String,
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
     #[serde(default)]
@@ -871,6 +889,7 @@ async fn register_host(
         registered_at: now,
         last_heartbeat: now,
         lease_expires_at: now + ttl,
+        endpoint_url: body.endpoint_url.clone(),
     };
     let view = serde_json::to_value(&rec).unwrap_or(Value::Null);
     st.hosts.lock().await.insert(rec.id.clone(), rec);
@@ -927,6 +946,16 @@ async fn append_remote_event(
 ) -> impl IntoResponse {
     if let Err(code) = st.check_auth(&headers, None) {
         return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    // Idempotent append: a repeated client event id returns the original seq.
+    if let Some(eid) = body.event.get("id").and_then(|v| v.as_str()) {
+        let log = st.event_log.lock().await;
+        if let Some((existing, _, _)) = log
+            .iter()
+            .find(|(_, e, _)| e.get("id").and_then(|v| v.as_str()) == Some(eid))
+        {
+            return Json(json!({"seq": existing, "duplicate": true})).into_response();
+        }
     }
     let seq = st
         .next_seq
@@ -1170,6 +1199,112 @@ async fn provider_health(State(st): State<AppState>) -> impl IntoResponse {
     }
 }
 
+#[derive(Deserialize)]
+pub struct HostExecuteBody {
+    pub prompt: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct ExecuteLocalBody {
+    pub prompt: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+async fn execute_on_host(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<HostExecuteBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let endpoint = {
+        let mut map = st.hosts.lock().await;
+        prune_hosts(&mut map);
+        match map.get(&id) {
+            Some(h) => h.endpoint_url.clone(),
+            None => None,
+        }
+    };
+    let Some(endpoint) = endpoint else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("host {id} unknown, expired, or has no endpoint_url")})),
+        )
+            .into_response();
+    };
+    let url = format!(
+        "{}/api/remote/execute-local",
+        endpoint.trim_end_matches('/')
+    );
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .unwrap_or_default();
+    let mut req = client
+        .post(&url)
+        .json(&json!({"prompt": body.prompt, "workspace": body.workspace}));
+    if let Some(token) = &st.auth_token {
+        req = req.bearer_auth(token);
+    }
+    // routing audit (prompt content itself is not logged)
+    {
+        let mut log = st.audit_log.lock().unwrap();
+        log.push(json!({"kind": "remote_route", "host_id": id, "endpoint": endpoint, "prompt_chars": body.prompt.len(), "ts": zcode_core::now_ms()}));
+    }
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            match serde_json::from_str::<Value>(&text) {
+                Ok(v) if status.is_success() => Json(json!({"routed_to": id, "result": v})).into_response(),
+                _ => (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("host {id} returned {status}: {text}"), "routed_to": id}))).into_response(),
+            }
+        }
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("host {id} unreachable: {e}"), "routed_to": id})),
+        )
+            .into_response(),
+    }
+}
+
+async fn execute_local(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ExecuteLocalBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let req = zcode_agent::SubagentRequest {
+        prompt: body.prompt,
+        workspace: Some(
+            body.workspace
+                .unwrap_or_else(|| st.config.workspace.to_string_lossy().to_string()),
+        ),
+        model: None,
+        allow_write: false,
+        worktree: false,
+    };
+    match st.runtime().run_subagent(req).await {
+        Ok(out) => Json(json!({"result": out})).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+async fn plugin_audit(State(st): State<AppState>) -> impl IntoResponse {
+    let log = st.audit_log.lock().unwrap().clone();
+    Json(json!({"audit": log})).into_response()
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/health", get(health))
@@ -1224,6 +1359,9 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
             "/api/remote/events",
             get(replay_remote_events).post(append_remote_event),
         )
+        .route("/api/remote/hosts/:id/execute", post(execute_on_host))
+        .route("/api/remote/execute-local", post(execute_local))
+        .route("/api/plugins/audit", get(plugin_audit))
         .route("/api/subagents", post(run_subagent_ep))
         .route("/api/subagents/batch", post(run_subagents_ep))
         .with_state(state);
@@ -1288,6 +1426,7 @@ pub async fn serve(
         file_events: file_tx.clone(),
         credentials: credentials::store_from_env()
             .unwrap_or_else(|| Arc::new(credentials::NoopCredentialStore)),
+        audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
         auth_token: token,
     };
     let app = router(state, static_dir);
@@ -1320,6 +1459,7 @@ mod tests {
             acks: Arc::new(Mutex::new(Default::default())),
             file_events: broadcast::channel(256).0,
             credentials: Arc::new(credentials::MemoryCredentialStore::default()),
+            audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1421,6 +1561,7 @@ mod tests {
             acks: Arc::new(Mutex::new(Default::default())),
             file_events: broadcast::channel(256).0,
             credentials: Arc::new(credentials::MemoryCredentialStore::default()),
+            audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1575,5 +1716,86 @@ mod tests {
         }
         assert!(found, "watcher should emit an event for watched.txt");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn multi_host_routing_and_dedup() {
+        // Host B: a second isolated server instance (its own workspace/db).
+        let (base_b, dir_b) = spawn_test_server("hostb").await;
+        let (base_a, dir_a) = spawn_test_server("hosta").await;
+        let client = reqwest::Client::new();
+        // Register B as a host of A with its execute-local endpoint.
+        let h: Value = client
+            .post(format!("{base_a}/api/remote/hosts"))
+            .json(&json!({"name": "host-b", "endpoint_url": base_b, "ttl_secs": 60}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let hid = h["host"]["id"].as_str().unwrap().to_string();
+        // Route an execution A -> B; the result must come from B's workspace.
+        let routed: Value = client
+            .post(format!("{base_a}/api/remote/hosts/{hid}/execute"))
+            .json(&json!({"prompt": "remote routed task"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ws = routed["result"]["result"]["workspace"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            ws.contains("hostb"),
+            "outcome workspace should be B's, got: {routed}"
+        );
+        assert!(routed["result"]["result"]["summary"]
+            .as_str()
+            .unwrap_or("")
+            .contains("remote routed task"));
+        // Dead host -> 502, not a crash.
+        let h2: Value = client
+            .post(format!("{base_a}/api/remote/hosts"))
+            .json(&json!({"name": "dead", "endpoint_url": "http://127.0.0.1:1", "ttl_secs": 60}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let hid2 = h2["host"]["id"].as_str().unwrap().to_string();
+        let dead = client
+            .post(format!("{base_a}/api/remote/hosts/{hid2}/execute"))
+            .json(&json!({"prompt": "nobody home"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dead.status().as_u16(), 502);
+        // Dedup: same client event id returns the original seq.
+        let e1: Value = client
+            .post(format!("{base_a}/api/remote/events"))
+            .json(&json!({"event": {"id": "evt-1", "type": "x"}}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let e2: Value = client
+            .post(format!("{base_a}/api/remote/events"))
+            .json(&json!({"event": {"id": "evt-1", "type": "x"}}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(e1["seq"], e2["seq"]);
+        assert_eq!(e2["duplicate"], true);
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 }

@@ -208,7 +208,7 @@ async fn create_session(
         ws,
         body.model
             .clone()
-            .unwrap_or_else(|| st.config.model.clone()),
+            .unwrap_or_else(|| st.effective_config().model),
     );
     s.host_id = body.host_id.clone();
     if let Some(t) = body.title {
@@ -330,6 +330,10 @@ async fn chat_sse(
     session.id = id.clone();
     if let Some(m) = &body.model {
         session.model = m.clone();
+    } else {
+        // Follow the active profile's model so sessions created before a
+        // profile switch (or with a placeholder default) use the real one.
+        session.model = st.effective_config().model;
     }
     let mut runtime = st.runtime();
     let _ = runtime.refresh_mcp_tools().await;
@@ -1988,6 +1992,18 @@ mod tests {
             .unwrap();
         assert_eq!(cfg["config"]["model"], "gpt-4o-mini");
         assert_eq!(cfg["config"]["provider"], "open_ai");
+        // Regression: sessions created after activation inherit the profile model
+        // (previously they defaulted to mock-1 and real providers rejected them).
+        let sess: Value = client
+            .post(format!("{base}/api/sessions"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sess["session"]["model"], "gpt-4o-mini");
         // oauth is explicitly not invented
         let bad = client
             .post(format!("{base}/api/profiles"))

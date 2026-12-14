@@ -140,7 +140,7 @@ impl TuiState {
                     "tool" => Span::raw("  "),
                     _ => Span::raw("· "),
                 };
-                Line::from(vec![style_role, Span::raw(format!("{content}"))])
+                Line::from(vec![style_role, Span::raw(content.clone())])
             })
             .collect()
     }

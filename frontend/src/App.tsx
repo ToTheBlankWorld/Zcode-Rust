@@ -9,12 +9,14 @@ import FileExplorer from "./FileExplorer";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { TooltipProvider, Tip } from "./components/ui/tooltip";
+import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
+import { Toaster, type ToastItem } from "./components/ui/toaster";
 import { Badge } from "./components/ui/badge";
 import { Skeleton } from "./components/ui/skeleton";
 
@@ -102,6 +104,16 @@ export default function App() {
   const [paneTab, setPaneTab] = useState<PaneTab>(null);
   const [searchQ, setSearchQ] = useState("");
   const [booted, setBooted] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("zcode-sidebar") === "collapsed");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIdx, setPaletteIdx] = useState(0);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const pushToast = useCallback((msg: string, kind: ToastItem["kind"] = "ok") => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-3), { id, msg, kind }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3600);
+  }, []);
   const [profiles, setProfiles] = useState<any[]>([]);
   const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
   const [hist, setHist] = useState<string[]>([]);
@@ -119,6 +131,7 @@ export default function App() {
   // Keyboard shortcuts: Ctrl+N new task, Esc cancels a running turn.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "p")) { e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0); }
       if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); void newSession(); }
       if (e.key === "Escape" && abortRef.current) { void cancel(); }
     };
@@ -193,6 +206,7 @@ export default function App() {
     ev.stopPropagation();
     if (!window.confirm("Delete this conversation? This cannot be undone.")) return;
     await api.deleteSession(id).catch(() => {});
+    pushToast("Conversation deleted");
     if (id === activeId) { setActiveId(""); setMessages([]); }
     await refreshSessions();
   }
@@ -200,7 +214,7 @@ export default function App() {
     ev.stopPropagation();
     const cur = sessions.find((s) => s.id === id)?.title ?? "";
     const title = window.prompt("Rename conversation", cur);
-    if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); }
+    if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
   }
 
   async function send() {
@@ -244,6 +258,7 @@ export default function App() {
     setPermissionMode(v);
     await api.saveSettings({ permission_mode: v }).catch(() => {});
     setStatus(`permission mode: ${v} (applies to new runs)`);
+    pushToast(`Permission mode: ${v}`);
   }
   async function changeWorkspace(v: string) {
     if (v === "__custom__") {
@@ -276,6 +291,24 @@ export default function App() {
     setStatus("profile activated");
   }
 
+  const paletteItems = useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase();
+    const all = [
+      { id: "new", label: "New task", hint: "Ctrl+N", icon: <IconSparkle />, run: () => void newSession() },
+      { id: "files", label: "Open Files", icon: <IconFolder />, run: () => setPaneTab("files") },
+      { id: "terminal", label: "Open Terminal", icon: <IconTerminal />, run: () => setPaneTab("terminal") },
+      { id: "tools", label: "Open Tools", icon: <IconWrench />, run: () => setPaneTab("tools") },
+      { id: "mcp", label: "Open MCP servers", icon: <IconBlocks />, run: () => setPaneTab("mcp") },
+      { id: "plugins", label: "Open Plugins & skills", icon: <IconKey />, run: () => setPaneTab("plugins") },
+      { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => setPaneTab("settings") },
+      { id: "updates", label: "Check for updates", icon: <IconRefresh />, run: () => setPaneTab("updates") },
+      { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? <IconSun /> : <IconMoon />, run: () => setTheme(theme === "dark" ? "light" : "dark") },
+      ...sessions.map((s) => ({ id: `sess-${s.id}`, label: s.title, hint: baseName(s.workspace), icon: <IconFolder />, run: () => void loadSession(s.id) })),
+      ...profiles.map((pr: any) => ({ id: `prof-${pr.id}`, label: `Activate profile: ${pr.name}`, hint: pr.model || pr.kind, icon: <IconKey />, run: () => void activateProfile(pr.id) })),
+    ];
+    return q ? all.filter((a) => a.label.toLowerCase().includes(q) || (a.hint ?? "").toLowerCase().includes(q)) : all;
+  }, [paletteQuery, sessions, profiles, theme, loadSession, histIdx]);
+
   const grouped = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     const list = sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q));
@@ -294,12 +327,13 @@ export default function App() {
 
   return (
     <TooltipProvider>
-    <div className={`shell ${paneTab ? "pane-open" : ""}`}>
+    <div className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand-row">
           <img className="logo-img" src="icon.png" alt="Zcode-Rust" />
           <button className="icon-btn" onClick={goBack} disabled={histIdx <= 0} title="Back"><IconChevronLeft /></button>
           <button className="icon-btn" onClick={goForward} disabled={histIdx >= hist.length - 1} title="Forward"><IconChevronRight /></button>
+          <Tip label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}><button className="icon-btn" aria-label="Toggle sidebar" onClick={() => { const v = !sidebarCollapsed; setSidebarCollapsed(v); localStorage.setItem("zcode-sidebar", v ? "collapsed" : "expanded"); }}><IconPanelLeft /></button></Tip>
         </div>
         <nav className="nav">
           <button className="nav-item" onClick={() => void newSession()}><IconSparkle /> New task <kbd>Ctrl+N</kbd></button>
@@ -367,7 +401,8 @@ export default function App() {
             </article>
           ))}
           {messages.map((m, i) => (
-            <article key={i} className={`msg ${m.role}`}>
+            <article key={i} className={`msg group relative ${m.role}`}>
+              <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
               {m.role !== "assistant" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
               {m.role === "assistant" ? renderRich(m.content) : <pre>{m.content}</pre>}
             </article>
@@ -490,6 +525,49 @@ export default function App() {
         </aside>
       )}
     </div>
+    <Toaster toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
+    <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
+      <DialogContent className="p-0 overflow-hidden" aria-describedby={undefined}>
+        <DialogTitle className="sr-only">Command palette</DialogTitle>
+        <div className="flex items-center gap-2 border-b border-[var(--border)] px-4">
+          <IconCommand className="size-4 text-[var(--faint)]" />
+          <input
+            autoFocus
+            value={paletteQuery}
+            onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIdx(0); }}
+            onKeyDown={(e) => {
+              const items = paletteItems;
+              if (e.key === "ArrowDown") { e.preventDefault(); setPaletteIdx((i) => Math.min(i + 1, Math.max(0, items.length - 1))); }
+              if (e.key === "ArrowUp") { e.preventDefault(); setPaletteIdx((i) => Math.max(i - 1, 0)); }
+              if (e.key === "Enter") { e.preventDefault(); const it = items[paletteIdx]; if (it) { setPaletteOpen(false); it.run(); } }
+            }}
+            placeholder="Type a command or search tasks…"
+            className="h-12 w-full bg-transparent text-sm outline-none placeholder:text-[var(--faint)]"
+            aria-label="Command palette search"
+          />
+        </div>
+        <div className="max-h-[320px] overflow-y-auto p-1.5" role="listbox" aria-label="Commands">
+          {paletteItems.map((it, i) => (
+            <button
+              key={it.id}
+              role="option"
+              aria-selected={i === paletteIdx}
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] ${i === paletteIdx ? "bg-[var(--surface-hover)]" : ""}`}
+              onMouseEnter={() => setPaletteIdx(i)}
+              onClick={() => { setPaletteOpen(false); it.run(); }}
+            >
+              <span className="text-[var(--dim)]">{it.icon}</span>
+              <span className="flex-1">{it.label}</span>
+              {it.hint && <span className="text-[11px] text-[var(--faint)]">{it.hint}</span>}
+            </button>
+          ))}
+          {paletteItems.length === 0 && <p className="px-3 py-4 text-sm text-[var(--faint)]">No matching commands.</p>}
+        </div>
+        <div className="flex gap-4 border-t border-[var(--border)] px-4 py-2 text-[11px] text-[var(--faint)]">
+          <span>↑↓ navigate</span><span>↵ run</span><span>esc close</span>
+        </div>
+      </DialogContent>
+    </Dialog>
     </TooltipProvider>
   );
 }

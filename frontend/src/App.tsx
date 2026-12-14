@@ -102,6 +102,7 @@ export default function App() {
   const [toolOut, setToolOut] = useState("");
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
   const [paneTab, setPaneTab] = useState<PaneTab>(null);
+  const [paneWidth, setPaneWidth] = useState(() => Number(localStorage.getItem("zcode-pane-width") ?? 372));
   const [searchQ, setSearchQ] = useState("");
   const [booted, setBooted] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("zcode-sidebar") === "collapsed");
@@ -327,7 +328,10 @@ export default function App() {
 
   return (
     <TooltipProvider>
-    <div className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+    <div
+      className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
+      style={paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 280}px 1fr ${paneWidth}px` } : undefined}
+    >
       <aside className="sidebar">
         <div className="brand-row">
           <img className="logo-img" src="icon.png" alt="Zcode-Rust" />
@@ -336,11 +340,11 @@ export default function App() {
           <Tip label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}><button className="icon-btn" aria-label="Toggle sidebar" onClick={() => { const v = !sidebarCollapsed; setSidebarCollapsed(v); localStorage.setItem("zcode-sidebar", v ? "collapsed" : "expanded"); }}><IconPanelLeft /></button></Tip>
         </div>
         <nav className="nav">
-          <button className="nav-item" onClick={() => void newSession()}><IconSparkle /> New task <kbd>Ctrl+N</kbd></button>
-          <button className={`nav-item ${paneTab === "files" ? "active" : ""}`} onClick={() => openPane("files")}><IconFolder /> Files</button>
-          <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> Plugins &amp; skills</button>
-          <button className={`nav-item ${paneTab === "mcp" ? "active" : ""}`} onClick={() => openPane("mcp")}><IconWrench /> MCP servers</button>
-          <button className={`nav-item ${paneTab === "terminal" ? "active" : ""}`} onClick={() => openPane("terminal")}><IconTerminal /> Terminal</button>
+          <button className="nav-item" onClick={() => void newSession()}><IconSparkle /> <span className="nav-label">New task</span> <kbd>Ctrl+N</kbd></button>
+          <button className={`nav-item ${paneTab === "files" ? "active" : ""}`} onClick={() => openPane("files")}><IconFolder /> <span className="nav-label">Files</span></button>
+          <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> <span className="nav-label">Plugins &amp; skills</span></button>
+          <button className={`nav-item ${paneTab === "mcp" ? "active" : ""}`} onClick={() => openPane("mcp")}><IconWrench /> <span className="nav-label">MCP servers</span></button>
+          <button className={`nav-item ${paneTab === "terminal" ? "active" : ""}`} onClick={() => openPane("terminal")}><IconTerminal /> <span className="nav-label">Terminal</span></button>
         </nav>
         <div className="task-head">
           <span>Tasks</span>
@@ -439,10 +443,20 @@ export default function App() {
               </DropdownMenu>
               <span className="spacer" />
               <Badge tone="rust" className="hidden lg:inline-flex">{providerKind}</Badge>
-              <input className="model-input" value={model} onChange={(e) => setModel(e.target.value)} list="model-list" aria-label="Model" />
-              <datalist id="model-list">
-                {profiles.map((p: any) => p.model).filter(Boolean).map((m: string) => <option key={m} value={m} />)}
-              </datalist>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="sm" className="model-trigger" aria-label="Select model" title={model}>
+                    <span className="model-trigger-text">{model}</span>
+                    <IconChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-[220px]">
+                  {[...new Set([model, ...profiles.map((pr: any) => pr.model).filter(Boolean)])].map((m: string) => (
+                    <DropdownMenuItem key={m} checked={model === m} onSelect={() => setModel(m)}>{m}</DropdownMenuItem>
+                  ))}
+                  <DropdownMenuItem onSelect={() => setPaneTab("settings")}>Manage in Settings…</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               {usage.total_tokens > 0 && <span className="muted usage">{usage.total_tokens} tok</span>}
               {busy
                 ? <Button type="button" variant="primary" size="icon" className="rounded-full send-btn" onClick={() => void cancel()} title="Cancel" aria-label="Cancel"><IconX /></Button>
@@ -461,7 +475,25 @@ export default function App() {
       </main>
 
       {paneTab && (
-        <aside className="pane">
+        <aside className="pane" style={{ width: paneWidth }}>
+          <div
+            className="pane-resize"
+            title="Drag to resize"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              const startX = e.clientX;
+              const startW = paneWidth;
+              let lastW = startW;
+              const move = (ev: MouseEvent) => { lastW = Math.min(560, Math.max(300, startW + (startX - ev.clientX))); setPaneWidth(lastW); };
+              const up = () => {
+                window.removeEventListener("mousemove", move);
+                window.removeEventListener("mouseup", up);
+                localStorage.setItem("zcode-pane-width", String(lastW));
+              };
+              window.addEventListener("mousemove", move);
+              window.addEventListener("mouseup", up);
+            }}
+          />
           <Tabs value={paneTab} onValueChange={(v) => setPaneTab(v as PaneTab)} className="flex min-h-0 flex-1 flex-col">
             <div className="pane-head">
               <TabsList>

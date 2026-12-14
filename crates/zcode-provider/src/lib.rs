@@ -831,6 +831,50 @@ mod tests {
         assert_eq!(sent["response_format"]["type"], "json_object");
         assert_eq!(p.context_chars_for_model("gpt-4o-mini"), 512_000);
     }
+    /// Real-provider round-trip, only when ZCODE_TEST_OPENAI_API_KEY is set.
+    /// Skips (passes with a printed notice) when unconfigured — never fakes success.
+    #[tokio::test]
+    async fn real_openai_roundtrip_if_configured() {
+        let Ok(key) = std::env::var("ZCODE_TEST_OPENAI_API_KEY") else {
+            eprintln!("skipping real OpenAI test: ZCODE_TEST_OPENAI_API_KEY not set");
+            return;
+        };
+        let base = std::env::var("ZCODE_TEST_OPENAI_BASE_URL")
+            .unwrap_or_else(|_| "https://api.openai.com/v1".into());
+        let model =
+            std::env::var("ZCODE_TEST_OPENAI_MODEL").unwrap_or_else(|_| "gpt-4o-mini".into());
+        let p = OpenAiCompatibleProvider::new(base, key, 30);
+        let health = p.health().await.expect("health call");
+        assert!(health.ok, "provider health failed: {}", health.detail);
+        let resp = p
+            .complete(ChatRequest::new(
+                model,
+                vec![Message::user("Reply with: ok")],
+            ))
+            .await
+            .expect("stream/complete");
+        assert!(!resp.message.content.trim().is_empty(), "empty response");
+    }
+    #[tokio::test]
+    async fn real_anthropic_roundtrip_if_configured() {
+        let Ok(key) = std::env::var("ZCODE_TEST_ANTHROPIC_API_KEY") else {
+            eprintln!("skipping real Anthropic test: ZCODE_TEST_ANTHROPIC_API_KEY not set");
+            return;
+        };
+        let base = std::env::var("ZCODE_TEST_ANTHROPIC_BASE_URL")
+            .unwrap_or_else(|_| "https://api.anthropic.com".into());
+        let model = std::env::var("ZCODE_TEST_ANTHROPIC_MODEL")
+            .unwrap_or_else(|_| "claude-3-5-sonnet-latest".into());
+        let p = AnthropicProvider::new(base, key, 30);
+        let resp = p
+            .complete(ChatRequest::new(
+                model,
+                vec![Message::user("Reply with: ok")],
+            ))
+            .await
+            .expect("complete");
+        assert!(!resp.message.content.trim().is_empty(), "empty response");
+    }
     #[test]
     fn openai_msg_shape() {
         let v = openai_messages(&[Message::user("hi")]);

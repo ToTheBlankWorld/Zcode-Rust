@@ -37,6 +37,11 @@ struct Cli {
 }
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    /// Provider diagnostics
+    Provider {
+        #[command(subcommand)]
+        action: ProviderAction,
+    },
     /// Full-screen terminal UI (ratatui)
     Tui {
         #[arg(long)]
@@ -64,6 +69,98 @@ enum Cmd {
     Doctor,
     /// Write current config.json
     Init,
+}
+
+#[derive(Subcommand, Debug)]
+enum ProviderAction {
+    /// Report provider configuration, credential presence (never values),
+    /// endpoint connectivity, model availability and capabilities.
+    Doctor,
+}
+
+async fn provider_doctor(cfg: &AppConfig) {
+    use zcode_provider::credentials::{provider_user, CredentialStore, KeyringCredentialStore};
+    println!("provider doctor");
+    println!(
+        "  active provider : {:?} (model {}, base_url {})",
+        cfg.provider,
+        cfg.model,
+        if cfg.base_url.is_empty() {
+            cfg.provider.default_base_url()
+        } else {
+            &cfg.base_url
+        }
+    );
+    for kind in [
+        ProviderKind::OpenAi,
+        ProviderKind::Anthropic,
+        ProviderKind::Mock,
+    ] {
+        let env_name = match kind {
+            ProviderKind::OpenAi => "OPENAI_API_KEY",
+            ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
+            ProviderKind::Mock => "(none)",
+        };
+        let env_present = std::env::var(env_name)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        let in_keyring = provider_user(kind)
+            .map(|u| {
+                KeyringCredentialStore::default()
+                    .get(u)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
+            .unwrap_or(false);
+        println!(
+            "  {kind:?}: env[{env_name}]={} os-keyring={}",
+            if env_present { "present" } else { "absent" },
+            if in_keyring { "present" } else { "absent" }
+        );
+    }
+    println!(
+        "  capabilities    : streaming=yes tools={} tool_choice=auto",
+        cfg.provider != ProviderKind::Mock
+    );
+    let provider = zcode_provider::build_provider(
+        cfg.provider,
+        &cfg.base_url,
+        zcode_provider::credentials::resolve_api_key(cfg, Some(&KeyringCredentialStore::default())),
+        15,
+    );
+    println!("  connectivity    : probing {} ...", provider.name());
+    match tokio::time::timeout(std::time::Duration::from_secs(20), provider.health()).await {
+        Ok(Ok(h)) => {
+            let auth = if h.detail.contains("401") || h.detail.contains("403") {
+                "rejected (check credentials)"
+            } else if h.ok {
+                "ok"
+            } else {
+                "endpoint error (see detail)"
+            };
+            println!("  health          : ok={} auth={}", h.ok, auth);
+            println!(
+                "  detail          : {}",
+                h.detail.chars().take(200).collect::<String>()
+            );
+            if !h.models.is_empty() {
+                let shown: Vec<String> = h.models.iter().take(5).cloned().collect();
+                println!(
+                    "  models ({})     : {}{}",
+                    h.models.len(),
+                    shown.join(", "),
+                    if h.models.len() > 5 { " …" } else { "" }
+                );
+            }
+        }
+        Ok(Err(e)) => println!(
+            "  health          : error={}",
+            e.to_string().chars().take(200).collect::<String>()
+        ),
+        Err(_) => println!("  health          : timeout after 20s (endpoint unreachable?)"),
+    }
+    println!("  note            : secrets are never printed; env vars override the OS keyring");
 }
 
 fn make_config(cli: &Cli) -> AppConfig {
@@ -165,6 +262,12 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let cfg = make_config(&cli);
     match &cli.command {
+        Some(Cmd::Provider {
+            action: ProviderAction::Doctor,
+        }) => {
+            let cfg = make_config(&cli);
+            provider_doctor(&cfg).await;
+        }
         Some(Cmd::Serve {
             host,
             port,

@@ -15,6 +15,17 @@
   ZCode v4.2.0, feature inventory, parity matrix, security model, guides).
 - CI workflow (fmt + clippy `-D warnings` + tests, frontend build).
 
+### Added in this cycle (M2–M10)
+
+- Interactive PTY terminals (`zcode-terminal`, xterm.js UI, WebSocket streaming).
+- Tool approval system with risk classification and persisted history.
+- MCP stdio client + server management and bridge tools.
+- Plugin/skill discovery (`zcode-extensions`) with enable/disable.
+- Git checkpoints/restore/commit/checkout/worktrees.
+- Subagent orchestration with bounded concurrency and worktree isolation.
+- Remote host registry with leases and acknowledged replay log.
+- Context compaction, provider complete/health helpers, file watcher.
+
 ### Known limitations
 
 See `docs/KNOWN_LIMITATIONS.md`.

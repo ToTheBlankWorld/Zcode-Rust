@@ -1,21 +1,29 @@
 # Parity Matrix
 
-Acceptance view of `docs/FEATURE_INVENTORY.md`. "Verified" means an automated
-test or a built artifact exercises it in this repository.
+"Verified" = automated test or built artifact in this repo.
 
 | Capability | Status | Evidence |
 | --- | --- | --- |
-| Streaming chat (mock provider) | Verified | `mock_streams_and_echoes`, server `health_and_mock_chat` |
-| Agent tool loop (write → continue → answer) | Verified | `tool_loop_writes_file_then_final` |
-| Permission denial becomes tool result | Verified | `denied_tool_becomes_tool_result_not_crash` |
-| Workspace path confinement | Verified | `write_and_read_confined` |
+| Streaming chat (mock) | Verified | `mock_streams_and_echoes`, server `health_and_mock_chat` |
+| Agent tool loop | Verified | `tool_loop_writes_file_then_final` |
+| Approval flow (allow/deny/session/expire) | Verified | tools `approval_*`, agent `approval_event_allows_write_in_ask_mode`, persistence approvals |
+| Risk classification | Verified | `risk_classification` (critical/high/medium/low) |
+| Path confinement | Verified | `write_and_read_confined` |
 | Unique-edit guard | Verified | `edit_requires_unique` |
-| SQLite session/settings round-trip | Verified | `crud_roundtrip` |
-| HTTP sessions/chat/SSE | Verified | server integration test |
-| CLI run/chat/serve/sessions/tools/doctor | Verified (manual + build) | `cargo run -p zcode-cli -- --help`, `--prompt` smoke run |
+| SQLite round-trip + v2 approvals | Verified | `crud_roundtrip` |
+| Context compaction | Verified | `compaction_omits_middle_and_never_starts_with_tool_result` |
+| Interactive PTY echo/kill/confinement | Verified | `interactive_echo_round_trip`, `cwd_escape_rejected` |
+| Terminal HTTP lifecycle | Verified | server `health_and_mock_chat` (create/list/input/kill) |
+| MCP stdio handshake/list/call | Verified | `stdio_handshake_list_and_call` (fake python server), `loads_original_style_configs` |
+| Plugins/skills discovery | Verified | `discovers_plugins_skills_and_diagnostics`, `disabled_items_are_marked` |
+| Git checkpoint/restore/worktree | Verified | `git_checkpoint_and_restore` (temp repo) |
+| Subagent orchestration + concurrency cap | Verified | `subagents_bounded_parallel_echo`, `subagent_read_only_denies_writes` |
+| Remote lease/heartbeat/replay/ack | Verified | `remote_lease_heartbeat_replay_ack` |
+| File watcher events | Verified | `file_watcher_emits_events` |
+| Subagent HTTP endpoints | Verified | `subagent_endpoints_mock` |
 | Frontend production build | Verified | `npm --prefix frontend run build` |
-| Tauri desktop build | Verified (cargo check) | `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml` passes; full installer build needs the Tauri CLI (see apps/desktop/README) |
-| Interactive PTY terminals | Planned | Only one-shot `bash` tool today |
-| Plugins / MCP / skills | Planned | Not implemented |
-| Remote relay with replay/leases | Planned | Basic WS chat only |
-| Account/OAuth/keyring | Unsupported | Env API keys only |
+| Tauri desktop compile | Verified | `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| Provider health/complete | Verified (trait defaults) | mock `list_models`/`health` paths in provider tests |
+| Plugins code execution / marketplace | Unsupported | By design (trust model) — discovery only |
+| Account/OAuth/keyring | Unsupported | Env keys only |
+| CUA/browser/voice/bots | Unsupported | Out of scope |

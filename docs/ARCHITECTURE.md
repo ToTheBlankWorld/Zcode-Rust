@@ -10,6 +10,9 @@ zcode-cli ───────────────▶ zcode-agent ──▶
                               │   └───────▶ zcode-tools (fs/bash/git, confined)
                               └───────────▶ zcode-persistence (SQLite)
 zcode-core ◀── shared types/config/errors for every crate above
+zcode-terminal (PTY) ──▶ zcode-server
+zcode-mcp (stdio MCP client) ──▶ zcode-tools bridge + zcode-server
+zcode-extensions (plugin/skill discovery) ──▶ zcode-agent prompt + zcode-server
 ```
 
 No crate depends on a higher layer; `zcode-core` has no internal deps.

@@ -1,31 +1,37 @@
 # Feature Inventory (original → Zcode-Rust status)
 
-Status key: **Implemented** (working here, tested) · **Partial** (core works,
-advanced behavior missing) · **Planned** (designed, not implemented) ·
-**Unsupported** (out of scope for this codebase).
+Status key: **Implemented** · **Partial** · **Planned** · **Unsupported**.
+Evidence for Implemented rows is in `docs/PARITY_MATRIX.md`.
 
 | Original capability | Zcode-Rust status | Notes |
 | --- | --- | --- |
-| Agent chat with streaming | Implemented | Mock + OpenAI-compatible + Anthropic streaming; SSE & WS & CLI |
-| Multi-turn tool calling loop | Implemented | Bounded by `max_turns`, cancellation token, persisted each turn |
+| Agent chat with streaming | Implemented | Mock/OpenAI-compat/Anthropic; SSE + WS + CLI |
+| Multi-turn tool calling | Implemented | `max_turns` bound, cancellation, per-turn persistence |
+| Context management/compaction | Implemented | Char-budget compaction, orphan-tool-safe, `context_compacted` event |
 | File read/write/edit tools | Implemented | Workspace-confined, atomic writes, unique-edit guard |
-| Directory listing / glob / grep | Implemented | Simple `*`/`?` glob; grep over common text extensions |
-| Terminal execution | Partial | One-shot commands with timeout (`bash` tool); no interactive PTY session manager yet |
-| Git status/log/diff/branch | Partial | Read-only inspection ops; no checkpoints/worktrees/commit generation |
-| Session persistence & history | Implemented | SQLite (rusqlite), schema v1, settings K/V |
-| Model provider registry/config | Partial | Env/file config; no account/team-plan resolution, no OS keyring |
-| Model discovery (`/models`) | Implemented (OpenAI-compat) | `list_models` on OpenAI-compatible provider |
-| Desktop app (Electron) | Partial | Tauri 2 shell embedding same Rust server; not feature-equal to Electron host |
-| Web app | Implemented (basic) | React/Vite frontend: sessions, chat streaming, tools panel, provider settings |
-| CLI TUI (`zcode`) | Partial | Interactive REPL + `--prompt`; no full TUI |
-| WebSocket remote control | Partial | `/ws/chat` JSON streaming; no relay/acknowledged queues, replay or leases |
-| Plugins / plugin store | Planned | Manifest concept documented; no loader/sandbox |
-| Skills / MCP sync | Planned | No MCP client in Rust build yet |
-| Subagents / bots | Unsupported | Out of scope |
-| CUA (computer use) | Unsupported | Out of scope |
-| Voice input, browser-use, document preview (docx/pptx) | Unsupported | Out of scope |
+| Directory listing / glob / grep | Implemented | `*`/`?` glob; grep over common text extensions (200-hit cap) |
+| Terminal execution (one-shot) | Implemented | `bash` tool w/ timeout + approval gating |
+| Interactive terminal (PTY) | Implemented | `zcode-terminal` (portable-pty/ConPTY), WS streaming, xterm.js UI, resize, kill |
+| Git status/log/diff/branch | Implemented | Read-only inspection ops |
+| Git checkpoints / restore | Implemented | `refs/zcode-rust/checkpoints/*` via temp index; restore needs Full/approval |
+| Git commit / checkout / worktrees | Implemented | commit, checkout (approval-gated), worktree create/list |
+| Managed worktree tasks (auto) | Partial | Manual worktree creation incl. subagent isolation; no background task manager |
+| Session persistence & history | Implemented | SQLite schema v2 (sessions, settings, approvals) |
+| Tool approvals (preview/risk) | Implemented | Risk classification, expiring requests, allow once/session/deny, persisted history |
+| Model providers (registry/config) | Partial | Env/file config + settings; no account/team-plan resolution |
+| Model discovery / health | Implemented | `/models` (OpenAI-compat), provider `health()` |
+| Desktop app | Partial | Tauri shell w/ embedded server (`cargo check` verified); no Electron host features, auto-update not wired |
+| Web app | Implemented | React UI: sessions, streaming, approvals, MCP/plugins panels, terminal |
+| CLI | Partial | REPL + one-shot; no full TUI (approvals auto-deny in CLI) |
+| MCP client + config sync | Implemented | stdio JSON-RPC client; `.zcode/config.json` (`mcp.servers`) + `.agents/mcp.json` (`mcpServers`) discovery; enable/disable/remove; bridge tools `mcp__server__tool` |
+| MCP streamable HTTP /codex configs | Planned | stdio transport only |
+| Plugins (manifest/discovery) | Partial | Discovery + enable/disable + diagnostics from `plugin.json`; no code execution, no marketplace, no CDN installs |
+| Skills | Partial | SKILL.md discovery, prompt listing, on-demand reads; no auto-trigger matching |
+| Subagents / orchestration | Implemented | Bounded concurrency orchestration, read-only default allowlist, optional git-worktree isolation, ordered results |
+| Bots / CUA / browser-use / voice | Unsupported | Out of scope (documented) |
+| Remote hosts / relay | Partial | Host registry + leases + heartbeat + acknowledged replay log on one server; no multi-hop relay/owner-lease routing like the original |
+| File watching | Implemented | notify → broadcast WS `/ws/files` |
+| WebSocket remote control | Partial | `/ws/chat` + `/ws/terminals/:id` + `/ws/files`; no acknowledged relay queue semantics for chat |
+| OAuth / account login / keyring | Unsupported | Env API keys only |
+| Permissions modes | Implemented | ask/read-only/workspace_write/full + approvals |
 | Auto-update | Planned | Tauri updater not wired |
-| OAuth / account login | Unsupported | API-key env auth only |
-| Permissions / approvals | Partial | Permission modes (ask/read-only/workspace-write/full) + per-tool approval set; no interactive approval UI |
-
-See `docs/PARITY_MATRIX.md` for the acceptance view and `docs/KNOWN_LIMITATIONS.md`.

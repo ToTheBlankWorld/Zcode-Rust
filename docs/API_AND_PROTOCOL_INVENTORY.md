@@ -34,3 +34,22 @@ Tagged JSON: `text_delta{text}`, `tool_call_start{id,name,arguments}`,
 
 Zcode-Rust deliberately uses plain HTTP/SSE/WS + JSON instead of porting the
 channel-RPC stack; see `docs/ARCHITECTURE_DECISIONS.md` (ADR-004).
+
+## Added in M2–M10
+
+| Method & path | Purpose |
+| --- | --- |
+| `POST/GET /api/terminals`, `DELETE /api/terminals/:id` | Interactive PTY sessions |
+| `POST /api/terminals/:id/input` · `/resize` | PTY input / window resize |
+| `WS /ws/terminals/:id` | PTY output streaming (input via frames or REST) |
+| `GET /api/approvals/pending` · `POST /api/approvals/:id/decide` · `GET /api/approvals/history` | Tool approval workflow |
+| `GET/POST /api/mcp/servers`, `DELETE /api/mcp/servers/:name` | MCP server management |
+| `POST /api/mcp/servers/:name/enabled` · `/disconnect` · `/ping` | MCP lifecycle |
+| `GET /api/mcp/servers/:name/tools` · `GET /api/mcp/discover` | MCP tool discovery |
+| `GET /api/extensions` · `POST /api/extensions/toggle` · `GET /api/extensions/skills/:name` | Plugins/skills |
+| `POST /api/subagents` · `POST /api/subagents/batch` | Subagent execution |
+| `POST/GET/DELETE /api/remote/hosts[/:id[/heartbeat|/ack]]`, `GET/POST /api/remote/events` | Remote relay: leases, replay log |
+| `WS /ws/files` | Filesystem watcher events |
+
+Git checkpoints/worktrees/commits are exposed through the `git` tool
+(`POST /api/tools/execute` with `{"name":"git","arguments":{"op":...}}`).

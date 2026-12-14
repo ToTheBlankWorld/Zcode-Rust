@@ -26,9 +26,25 @@ and Tauri desktop shell implemented in Rust.
   discovery, and an **Anthropic** Messages provider
   (`crates/zcode-provider`).
 - **Tools** — `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`,
-  `grep`, `bash`, `git` (status/log/diff/branch). All filesystem access is
-  confined to the workspace; writes and shell commands fail closed unless
-  the permission mode allows them (`crates/zcode-tools`).
+  `grep`, `bash`, and full `git` operations (status/log/diff/branch,
+  **checkpoints** with restore, commit, checkout, worktrees). All filesystem
+  access is confined to the workspace (`crates/zcode-tools`).
+- **Interactive terminal** — real PTY sessions (ConPTY on Windows) streaming
+  over WebSocket into an xterm.js panel (`crates/zcode-terminal`).
+- **Tool approvals** — risk classification (low→critical), expiring approval
+  requests with Allow once / Allow for session / Deny, persisted history.
+- **MCP client** — stdio JSON-RPC client with server management (add,
+  enable/disable, remove, ping, tool discovery); MCP tools surface to the
+  agent as `mcp__server__tool` (`crates/zcode-mcp`).
+- **Plugins & skills** — discovery of `plugin.json` manifests and `SKILL.md`
+  skills (workspace + user roots) with enable/disable and diagnostics;
+  skills are listed in the agent prompt (`crates/zcode-extensions`).
+- **Subagents** — bounded-concurrency delegation with read-only tool
+  allowlists by default and optional git-worktree isolation.
+- **Remote relay basics** — host registry with leases/heartbeats and an
+  acknowledged replayable event log (`/api/remote/*`).
+- **Context compaction** — char-budget transcript compaction that never
+  orphans tool results, plus a filesystem watcher streaming to the UI.
 - **Persistence** — SQLite (bundled rusqlite) sessions with full message/tool
   history and a settings store, versioned schema (`crates/zcode-persistence`).
 - **Server** — Axum HTTP + Server-Sent Events + WebSocket API with optional
@@ -154,18 +170,18 @@ Windows is the primary development platform for this repository.
 
 ## Known limitations
 
-No interactive PTY, plugins/MCP/skills, remote relay/lease semantics,
-account/OAuth/keyring, subagents/bots/CUA, or document previews yet.
+Plugins are metadata-level (no third-party code execution or marketplace),
+MCP is stdio-only, remote relay is single-server scope, and there is no
+account/OAuth, CUA/browser automation, voice, or document preview support.
 The full, honest list is in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)
 with per-feature status in [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md).
 
 ## Development roadmap
 
-1. Interactive PTY sessions and streaming terminal output.
-2. Plugin/MCP client support and per-call approval UI.
-3. Remote workspace relay with replay and host leases.
-4. OS keyring credential storage and account provider resolution.
-5. Tauri auto-update and packaging installers.
+1. MCP streamable-HTTP transport and plugin code execution with a trust sandbox.
+2. Multi-host remote relay routing and session owner leases.
+3. OS keyring credential storage and account provider resolution.
+4. Tauri auto-update and installer packaging (see docs/RELEASE_PROCESS.md).
 
 ## Contributing
 

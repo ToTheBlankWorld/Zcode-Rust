@@ -1,73 +1,201 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ensureDesktopBackend, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
 import TerminalPanel from "./TerminalPanel";
 import McpPanel from "./McpPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import CredentialPanel from "./CredentialPanel";
 import UpdatePanel from "./UpdatePanel";
+import FileExplorer from "./FileExplorer";
+import {
+  IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
+  IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX,
+} from "./icons";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; }
 
+/** Minimal safe Markdown for assistant text: fenced code blocks, **bold**,
+ *  `inline code`, and #-headings. Renders React nodes only (no raw HTML),
+ *  so model output cannot inject markup. */
+function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let i = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith("**")) parts.push(<strong key={`${keyPrefix}-${i++}`}>{tok.slice(2, -2)}</strong>);
+    else parts.push(<code key={`${keyPrefix}-${i++}`} className="inline-code">{tok.slice(1, -1)}</code>);
+    last = m.index + tok.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+function renderRich(text: string): React.ReactNode {
+  const blocks: React.ReactNode[] = [];
+  const segments = text.split("```");
+  segments.forEach((seg, si) => {
+    if (si % 2 === 1) {
+      const body = seg.replace(/^[a-zA-Z0-9_-]*\n/, "");
+      blocks.push(<pre key={`c${si}`} className="code-block">{body.replace(/\n$/, "")}</pre>);
+    } else {
+      seg.split("\n").forEach((line, li) => {
+        if (/^#{1,6}\s/.test(line)) {
+          blocks.push(<p key={`h${si}-${li}`} className="md-h">{renderInline(line.replace(/^#{1,6}\s/, ""), `h${si}-${li}`)}</p>);
+        } else if (line.trim() === "") {
+          blocks.push(<div key={`b${si}-${li}`} className="md-gap" />);
+        } else {
+          blocks.push(<p key={`p${si}-${li}`} className="md-line">{renderInline(line, `p${si}-${li}`)}</p>);
+        }
+      });
+    }
+  });
+  return <div className="rich">{blocks}</div>;
+}
+type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | null;
+
+function relTime(ts: number): string {
+  const d = Date.now() - ts;
+  if (d < 60_000) return "now";
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
+  return `${Math.floor(d / 86_400_000)}d`;
+}
+function baseName(p: string): string {
+  const parts = p.replace(/\\\\\?\\/g, "").split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? p;
+}
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 5) return "Burning the midnight oil — what are we building?";
+  if (h < 12) return "Good morning — what are we building?";
+  if (h < 18) return "Good afternoon — what are we building?";
+  return "Good evening — what are we building?";
+}
+
 export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [activeId, setActiveId] = useState<string>("");
+  const [activeId, setActiveId] = useState("");
   const [messages, setMessages] = useState<UiMsg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("connecting…");
+  const [online, setOnline] = useState(false);
   const [tools, setTools] = useState<ToolSpec[]>([]);
-  const [provider, setProvider] = useState("mock");
+  const [providerKind, setProviderKind] = useState("mock");
   const [model, setModel] = useState("mock-1");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [permissionMode, setPermissionMode] = useState("ask");
+  const [workspacePath, setWorkspacePath] = useState("");
   const [usage, setUsage] = useState({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
   const [toolArg, setToolArg] = useState("{}");
+  const [toolOut, setToolOut] = useState("");
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
+  const [paneTab, setPaneTab] = useState<PaneTab>(null);
+  const [searchQ, setSearchQ] = useState("");
+  const [profiles, setProfiles] = useState<any[]>([]);
   const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
+  const [hist, setHist] = useState<string[]>([]);
+  const [histIdx, setHistIdx] = useState(-1);
+  const abortRef = useRef<AbortController | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("zcode-theme", theme);
   }, [theme]);
-  const [toolOut, setToolOut] = useState("");
-  const abortRef = useRef<AbortController | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-
-  const refreshSessions = useCallback(async () => { try { setSessions((await api.sessions()).sessions); } catch { /* server offline */ } }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  // Keyboard shortcuts: Ctrl+N new task, Esc cancels a running turn.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); void newSession(); }
+      if (e.key === "Escape" && abortRef.current) { void cancel(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, model]);
+
+  const refreshSessions = useCallback(async () => {
+    try { setSessions((await api.sessions()).sessions); } catch { /* offline */ }
+  }, []);
+
+  const loadSession = useCallback(async (id: string, record = true) => {
+    setActiveId(id);
+    if (record) {
+      setHist((h) => {
+        const cur = h.slice(0, histIdx + 1);
+        if (cur[cur.length - 1] !== id) cur.push(id);
+        return cur;
+      });
+      setHistIdx((i) => i + 1);
+    }
+    try {
+      const { session } = await api.getSession(id);
+      setWorkspacePath(session.workspace);
+      setMessages(session.messages.filter((m: any) => m.role !== "system").map((m: any) => ({ role: m.role, content: m.content, toolName: m.name })));
+    } catch { setMessages([]); }
+  }, [histIdx]);
 
   useEffect(() => {
     (async () => {
       try {
         await ensureDesktopBackend();
-        // Backend (embedded in desktop, or `zcode-rust serve`) may take a
-        // moment to bind; retry health a few times before giving up.
         let h: any = null;
         for (let attempt = 0; attempt < 12; attempt++) {
-          try { h = await api.health(); break; }
-          catch { await new Promise((r) => setTimeout(r, 500)); }
+          try { h = await api.health(); break; } catch { await new Promise((r) => setTimeout(r, 500)); }
         }
         if (!h) throw new Error("server unreachable");
+        setOnline(true);
         setStatus(`server ${h.status} · v${h.version}`);
         const cfg = await api.config();
-        setProvider(String(cfg.config?.provider ?? "mock").replace("open_ai", "openai")); setModel(String(cfg.config?.model ?? "mock-1"));
+        setProviderKind(String(cfg.config?.provider ?? "mock").replace("open_ai", "openai"));
+        setModel(String(cfg.config?.model ?? "mock-1"));
+        setBaseUrl(String(cfg.config?.base_url ?? ""));
+        setPermissionMode(String(cfg.config?.permission_mode ?? "ask"));
+        setWorkspacePath(String(cfg.config?.workspace ?? ""));
         setTools((await api.tools()).tools);
+        try {
+          const pf = await (await fetch("/api/profiles")).json();
+          if (Array.isArray(pf.profiles)) setProfiles(pf.profiles);
+        } catch { /* ignore */ }
         await refreshSessions();
         const list = (await api.sessions()).sessions;
-        if (list[0]) { setActiveId(list[0].id); await loadSession(list[0].id); }
-      } catch (e) { setStatus(`offline — start the Rust server (zcode-rust serve)`); }
+        if (list[0]) await loadSession(list[0].id);
+      } catch { setStatus("offline — start the Rust server (zcode-rust serve)"); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function loadSession(id: string) {
-    setActiveId(id);
-    try {
-      const { session } = await api.getSession(id);
-      setMessages(session.messages.filter((m: any) => m.role !== "system").map((m: any) => ({ role: m.role, content: m.content, toolName: m.name })));
-    } catch { setMessages([]); }
-  }
   async function newSession() {
-    const { session } = await api.createSession(model);
-    setActiveId(session.id); setMessages([]); await refreshSessions();
+    try {
+      const { session } = await api.createSession(model);
+      setActiveId(session.id); setMessages([]); setWorkspacePath(session.workspace);
+      setHist((h) => [...h.slice(0, histIdx + 1), session.id]); setHistIdx((i) => i + 1);
+      await refreshSessions();
+    } catch (e: any) { setStatus(`error: ${e?.message ?? e}`); }
   }
+  function goBack() { if (histIdx > 0) { const id = hist[histIdx - 1]; setHistIdx(histIdx - 1); void loadSession(id, false); } }
+  function goForward() { if (histIdx < hist.length - 1) { const id = hist[histIdx + 1]; setHistIdx(histIdx + 1); void loadSession(id, false); } }
+
+  async function deleteSession(id: string, ev: React.MouseEvent) {
+    ev.stopPropagation();
+    if (!window.confirm("Delete this conversation? This cannot be undone.")) return;
+    await api.deleteSession(id).catch(() => {});
+    if (id === activeId) { setActiveId(""); setMessages([]); }
+    await refreshSessions();
+  }
+  async function renameSession(id: string, ev: React.MouseEvent) {
+    ev.stopPropagation();
+    const cur = sessions.find((s) => s.id === id)?.title ?? "";
+    const title = window.prompt("Rename conversation", cur);
+    if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); }
+  }
+
   async function send() {
     const text = input.trim(); if (!text || busy) return;
     setInput(""); setBusy(true);
@@ -89,11 +217,11 @@ export default function App() {
         setMessages((m) => [...m, { role: "tool_result", content: e.output, toolName: e.name, success: e.success }]);
       } else if (e.type === "approval_requested") {
         setPendingApprovals((p) => [...p.filter((x) => x.id !== e.id), e]);
-        setMessages((m) => [...m, { role: "approval", content: `${e.tool} (${e.risk}) — ${e.reason}`, toolName: e.tool }]);
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
-    try { await streamChat(sid, text, onEvent, ac.signal); } catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
+    try { await streamChat(sid, text, onEvent, ac.signal, model); }
+    catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
     setBusy(false); void refreshSessions();
   }
   async function cancel() { abortRef.current?.abort(); if (activeId) await api.cancel(activeId).catch(() => {}); setBusy(false); }
@@ -105,51 +233,112 @@ export default function App() {
     try { const args = JSON.parse(toolArg || "{}"); const r = await api.execTool(name, args); setToolOut(JSON.stringify(r, null, 2)); }
     catch (e: any) { setToolOut(String(e?.message ?? e)); }
   }
-  async function saveProvider() { await api.saveSettings({ provider, model }); setStatus(`saved provider=${provider} model=${model} (restart server to apply provider)`); }
+  async function changePermission(v: string) {
+    setPermissionMode(v);
+    await api.saveSettings({ permission_mode: v }).catch(() => {});
+    setStatus(`permission mode: ${v} (applies to new runs)`);
+  }
+  async function changeWorkspace(v: string) {
+    if (v === "__custom__") {
+      const path = window.prompt("Workspace path", workspacePath);
+      if (!path) return;
+      v = path;
+    }
+    setWorkspacePath(v);
+    await api.saveSettings({ workspace_override: v }).catch(() => {});
+    setStatus(`workspace: ${v} (new sessions use it)`);
+  }
+  async function saveSettingsProfile() {
+    try {
+      const r = await fetch("/api/profiles", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Custom", kind: providerKind, model, base_url: baseUrl }) });
+      const j = await r.json();
+      if (j.profile?.id) {
+        await fetch(`/api/profiles/${j.profile.id}/activate`, { method: "POST" });
+        setStatus(`provider saved & activated: ${providerKind} · ${model}`);
+        const pf = await (await fetch("/api/profiles")).json();
+        if (Array.isArray(pf.profiles)) setProfiles(pf.profiles);
+      } else setStatus(`error: ${j.error ?? "save failed"}`);
+    } catch (e: any) { setStatus(`error: ${e?.message ?? e}`); }
+  }
+  async function activateProfile(id: string) {
+    await fetch(`/api/profiles/${id}/activate`, { method: "POST" }).catch(() => {});
+    const pf = await (await fetch("/api/profiles")).json().catch(() => ({ profiles: [] }));
+    if (Array.isArray(pf.profiles)) setProfiles(pf.profiles);
+    const cfg = await api.config().catch(() => null);
+    if (cfg) { setModel(String(cfg.config?.model ?? model)); setProviderKind(String(cfg.config?.provider ?? providerKind).replace("open_ai", "openai")); }
+    setStatus("profile activated");
+  }
+
+  const grouped = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    const list = sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q));
+    const map = new Map<string, SessionSummary[]>();
+    for (const s of list) {
+      const key = s.workspace || "—";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(s);
+    }
+    return [...map.entries()];
+  }, [sessions, searchQ]);
+  const workspaces = useMemo(() => [...new Set([workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean))], [sessions, workspacePath]);
+  const empty = messages.length === 0 && pendingApprovals.length === 0;
+
+  const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
 
   return (
-    <div className="layout">
+    <div className={`shell ${paneTab ? "pane-open" : ""}`}>
       <aside className="sidebar">
-        <h1>Zcode-Rust</h1>
-        <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="toggle theme">{theme === "dark" ? "☀ Light" : "☾ Dark"}</button>
-        <p className="muted">{status}</p>
-        <button onClick={newSession}>+ New session</button>
-        <div className="session-list">
-          {sessions.map((s) => (
-            <button key={s.id} className={s.id === activeId ? "session active" : "session"} onClick={() => loadSession(s.id)}>
-              <span>{s.title}</span><small>{s.message_count} msgs · {s.model}</small>
-            </button>
-          ))}
-          {sessions.length === 0 && <p className="muted">No sessions yet.</p>}
+        <div className="brand-row">
+          <span className="logo-box">Z</span>
+          <button className="icon-btn" onClick={goBack} disabled={histIdx <= 0} title="Back"><IconChevronLeft /></button>
+          <button className="icon-btn" onClick={goForward} disabled={histIdx >= hist.length - 1} title="Forward"><IconChevronRight /></button>
         </div>
-        <section className="panel">
-          <h2>Provider</h2>
-          <label>Kind<select value={provider} onChange={(e) => setProvider(e.target.value)}><option value="mock">mock (offline)</option><option value="openai">openai-compatible</option><option value="anthropic">anthropic</option></select></label>
-          <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} /></label>
-          <button onClick={saveProvider}>Save settings</button>
-          <p className="muted">API keys are read from environment variables on the server, never stored in the browser.</p>
-          <p className="muted">Usage this turn: {usage.total_tokens} tokens</p>
-        </section>
-        <CredentialPanel />
-        <UpdatePanel />
-        <section className="panel">
-          <h2>Tools</h2>
-          {tools.map((t) => <div key={t.name} className="tool-row"><span>{t.name}</span><button onClick={() => runTool(t.name)}>run</button></div>)}
-          <textarea value={toolArg} onChange={(e) => setToolArg(e.target.value)} rows={3} aria-label="tool arguments JSON" />
-          {toolOut && <pre className="tool-out">{toolOut}</pre>}
-        </section>
-        <ExtensionsPanel />
-        <McpPanel />
-        <TerminalPanel />
-      </aside>
-      <main className="main">
-        <div className="messages">
-          {messages.map((m, i) => (
-            <article key={i} className={`msg ${m.role}`}>
-              <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>
-              <pre>{m.content}</pre>
-            </article>
+        <nav className="nav">
+          <button className="nav-item" onClick={() => void newSession()}><IconSparkle /> New task <kbd>Ctrl+N</kbd></button>
+          <button className={`nav-item ${paneTab === "files" ? "active" : ""}`} onClick={() => openPane("files")}><IconFolder /> Files</button>
+          <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> Plugins &amp; skills</button>
+          <button className={`nav-item ${paneTab === "mcp" ? "active" : ""}`} onClick={() => openPane("mcp")}><IconWrench /> MCP servers</button>
+          <button className={`nav-item ${paneTab === "terminal" ? "active" : ""}`} onClick={() => openPane("terminal")}><IconTerminal /> Terminal</button>
+        </nav>
+        <div className="task-head">
+          <span>Tasks</span>
+          <label className="search-box"><IconSearch /><input value={searchQ} onChange={(e) => setSearchQ(e.target.value)} placeholder="Search tasks" aria-label="Search tasks" /></label>
+        </div>
+        <div className="session-list">
+          {grouped.map(([ws, list]) => (
+            <div key={ws} className="project-group">
+              <div className="project-title"><IconFolder /> {baseName(ws)}</div>
+              {list.map((s) => (
+                <div key={s.id} className={`session-row ${s.id === activeId ? "active" : ""}`} onClick={() => void loadSession(s.id)}>
+                  <span className="session-title">{s.title}</span>
+                  <span className="session-time">{relTime(s.updated_at)}</span>
+                  <span className="session-actions">
+                    <button title="Rename" onClick={(e) => void renameSession(s.id, e)}><IconPencil /></button>
+                    <button title="Delete" onClick={(e) => void deleteSession(s.id, e)}><IconTrash /></button>
+                  </span>
+                </div>
+              ))}
+            </div>
           ))}
+          {sessions.length === 0 && <p className="muted pad">No tasks yet.</p>}
+          {sessions.length > 0 && grouped.length === 0 && <p className="muted pad">No tasks match “{searchQ}”.</p>}
+        </div>
+        <div className="sidebar-foot">
+          <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
+          <span className="status-text">{online ? "Local server" : "Offline"}</span>
+          <span className="spacer" />
+          <button className="icon-btn" title={theme === "dark" ? "Light theme" : "Dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <IconSun /> : <IconMoon />}</button>
+          <button className={`icon-btn ${paneTab === "settings" ? "active" : ""}`} title="Settings" onClick={() => openPane("settings")}><IconGear /></button>
+        </div>
+      </aside>
+
+      <main className={`main ${empty ? "is-empty" : ""}`}>
+        <div className="messages">
+          {empty && (
+            <div className="empty-hero">
+              <h2>{greeting()}</h2>
+            </div>
+          )}
           {pendingApprovals.map((a) => (
             <article key={a.id} className="msg approval-card">
               <header>Approval required · {a.tool} · risk: {a.risk}</header>
@@ -162,14 +351,116 @@ export default function App() {
               </div>
             </article>
           ))}
-          {messages.length === 0 && <p className="muted center">Ask the agent to read, edit, search or run commands in your workspace.</p>}
+          {messages.map((m, i) => (
+            <article key={i} className={`msg ${m.role}`}>
+              {m.role !== "assistant" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
+              {m.role === "assistant" ? renderRich(m.content) : <pre>{m.content}</pre>}
+            </article>
+          ))}
+          {busy && <p className="thinking">Thinking…</p>}
           <div ref={bottomRef} />
         </div>
-        <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <textarea value={input} onChange={(e) => setInput(e.target.value)} rows={3} placeholder="Message Zcode-Rust… (Enter to send)" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
-          {busy ? <button type="button" onClick={cancel}>Cancel</button> : <button type="submit">Send</button>}
-        </form>
+
+        <div className="composer-wrap">
+          <form className="composer-card" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+            <div className="composer-top">
+              <select className="workspace-select" value={workspacePath} onChange={(e) => void changeWorkspace(e.target.value)} aria-label="Workspace">
+                {workspaces.map((w) => <option key={w} value={w}>{baseName(w)}</option>)}
+                <option value="__custom__">Custom path…</option>
+              </select>
+            </div>
+            <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} rows={2}
+              placeholder="Ask Zcode-Rust to build, fix, or explain…"
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
+            <div className="composer-row">
+              <button type="button" className="icon-btn" title="Browse files" onClick={() => openPane("files")}><IconPlus /></button>
+              <select className="perm-select" value={permissionMode} onChange={(e) => void changePermission(e.target.value)} aria-label="Permission mode">
+                <option value="ask">Ask before changes</option>
+                <option value="read_only">Read-only</option>
+                <option value="workspace_write">Auto-approve edits</option>
+                <option value="full">Full access</option>
+              </select>
+              <span className="spacer" />
+              <input className="model-input" value={model} onChange={(e) => setModel(e.target.value)} list="model-list" aria-label="Model" />
+              <datalist id="model-list">
+                {profiles.map((p: any) => p.model).filter(Boolean).map((m: string) => <option key={m} value={m} />)}
+              </datalist>
+              {usage.total_tokens > 0 && <span className="muted usage">{usage.total_tokens} tok</span>}
+              {busy
+                ? <button type="button" className="send-btn" onClick={() => void cancel()} title="Cancel"><IconX /></button>
+                : <button type="submit" className="send-btn" title="Send"><IconSend /></button>}
+            </div>
+          </form>
+          {empty && (
+            <div className="chips">
+              <button onClick={() => { setInput("Explain this repository's architecture and key modules."); inputRef.current?.focus(); }}>Repo tour</button>
+              <button onClick={() => { setInput("Find a bug, fix it, and run the tests."); inputRef.current?.focus(); }}>Bug fix</button>
+              <button onClick={() => { setInput("Review the current git changes and summarize them."); inputRef.current?.focus(); }}>Review changes</button>
+              <button onClick={() => { setInput("Create a checkpoint of the current state."); inputRef.current?.focus(); }}>Checkpoint</button>
+            </div>
+          )}
+        </div>
       </main>
+
+      {paneTab && (
+        <aside className="pane">
+          <div className="pane-head">
+            {(["files", "terminal", "tools", "mcp", "plugins", "settings", "updates"] as const).map((tab) => (
+              <button key={tab} className={paneTab === tab ? "active" : ""} onClick={() => setPaneTab(tab)}>{tab === "settings" ? <IconGear /> : tab === "terminal" ? <IconTerminal /> : tab === "files" ? <IconFolder /> : tab === "tools" ? <IconWrench /> : tab === "mcp" ? <IconBlocks /> : tab === "updates" ? <IconRefresh /> : <IconKey />}{tab}</button>
+            ))}
+            <button className="icon-btn" onClick={() => setPaneTab(null)} title="Close panel"><IconX /></button>
+          </div>
+          <div className="pane-body">
+            {paneTab === "files" && <FileExplorer />}
+            {paneTab === "terminal" && <TerminalPanel />}
+            {paneTab === "mcp" && <McpPanel />}
+            {paneTab === "plugins" && <ExtensionsPanel />}
+            {paneTab === "updates" && <UpdatePanel />}
+            {paneTab === "tools" && (
+              <section>
+                <h3>Tools</h3>
+                <p className="muted">Direct execution (permission-checked). Agent calls appear in the conversation.</p>
+                {tools.map((t) => (
+                  <div key={t.name} className="tool-row"><span>{t.name}</span><button onClick={() => void runTool(t.name)}>run</button></div>
+                ))}
+                <textarea value={toolArg} onChange={(e) => setToolArg(e.target.value)} rows={3} aria-label="tool arguments JSON" />
+                {toolOut && <pre className="tool-out">{toolOut}</pre>}
+              </section>
+            )}
+            {paneTab === "settings" && (
+              <section>
+                <h3>Provider &amp; model</h3>
+                <p className="muted">{status}</p>
+                <label>Kind
+                  <select value={providerKind} onChange={(e) => setProviderKind(e.target.value)}>
+                    <option value="mock">mock (offline)</option>
+                    <option value="openai">openai-compatible</option>
+                    <option value="anthropic">anthropic</option>
+                  </select>
+                </label>
+                <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} /></label>
+                <label>Base URL<input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" /></label>
+                <button onClick={() => void saveSettingsProfile()}>Save as profile &amp; activate</button>
+                {profiles.length > 0 && (
+                  <div className="profile-list">
+                    <h4>Profiles</h4>
+                    {profiles.map((p: any) => (
+                      <div key={p.id} className="tool-row">
+                        <span>{p.name} · {p.model || p.kind}</span>
+                        <button onClick={() => void activateProfile(p.id)}>activate</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <CredentialPanel />
+                <div className="pane-actions">
+                  <button className="icon-btn" title="Toggle panel" onClick={() => setPaneTab(null)}><IconPanel /></button>
+                </div>
+              </section>
+            )}
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

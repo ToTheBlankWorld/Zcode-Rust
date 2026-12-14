@@ -1,208 +1,155 @@
 # Zcode-Rust
 
-A Rust-native coding agent workspace — a clean-room reimplementation of the
+A Rust-native AI coding workspace — a clean-room reimplementation of the
 original [ZCode](https://github.com/zai-org/ZCode) application with the agent
-runtime, model providers, tool execution, persistence, server, CLI, web UI,
-and Tauri desktop shell implemented in Rust.
+runtime, model providers, tools, persistence, server, and desktop shell
+implemented in Rust (Tauri 2 + React frontend over a shared Rust core).
 
-> Status: **working core implementation** — streaming chat, tool calling,
-> confined filesystem/terminal/git tools, SQLite sessions, HTTP/SSE/WebSocket
-> server, CLI, React web frontend, and Tauri desktop shell are implemented
-> and tested. Advanced original features (plugins/MCP, interactive PTY,
-> remote relay semantics, account/OAuth, subagents) are tracked honestly in
-> [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md) and
-> [docs/PARITY_MATRIX.md](docs/PARITY_MATRIX.md).
+**Live-verified end to end**: installed Windows build, connected to a real
+model (OpenRouter `meta/muse-ember-1.1:free`), real tool calls, edits,
+test runs, approvals, and cancellation — see
+[docs/LIVE_MODEL_TESTS.md](docs/LIVE_MODEL_TESTS.md).
 
-![Zcode-Rust web interface](screenshots/desktop-main.png)
+> Release status: **v0.1.0-rc3** (unsigned installer; stable requires the
+> owner's signing certificate — see [docs/RELEASE_ACCEPTANCE.md](docs/RELEASE_ACCEPTANCE.md)).
 
-![Zcode-Rust Windows desktop app (release build)](screenshots/windows-release.png)
+## Screenshots
+
+| | |
+|---|---|
+| ![Main window](screenshots/01-main-window.png) | ![Live chat with Muse Ember](screenshots/02-chat-interface.png) |
+| *Main window — empty state, composer with project + permission + model selectors* | *Live conversation — real OpenRouter response with tool execution* |
+| ![Light theme](screenshots/03-light-theme.png) | ![Provider settings](screenshots/04-provider-settings.png) |
+| *Light theme, persisted across restarts* | *Settings pane — provider profile + OS-keyring credential (empty field)* |
+| ![Terminal workspace](screenshots/08-terminal-workspace.png) | ![Installed desktop app](screenshots/installed-live.png) |
+| *Integrated PTY terminal (real cmd.exe session)* | *Installed application with persisted live session* |
+
+Earlier captures: [desktop-main](screenshots/desktop-main.png) ·
+[windows-desktop](screenshots/windows-desktop.png) ·
+[windows-release](screenshots/windows-release.png)
 
 ## Features
 
 - **Agent runtime** — bounded multi-turn loop with streaming, tool dispatch,
-  cancellation, per-turn persistence, and usage accounting
-  (`crates/zcode-agent`).
-- **Model providers** — offline **mock** provider for development/tests,
-  **OpenAI-compatible** streaming provider (OpenAI, DeepSeek, GLM-compatible
-  endpoints, Ollama, LM Studio, vLLM, …) with tool calls and `/models`
-  discovery, and an **Anthropic** Messages provider
-  (`crates/zcode-provider`).
-- **Tools** — `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`,
-  `grep`, `bash`, and full `git` operations (status/log/diff/branch,
-  **checkpoints** with restore, commit, checkout, worktrees). All filesystem
-  access is confined to the workspace (`crates/zcode-tools`).
-- **Interactive terminal** — real PTY sessions (ConPTY on Windows) streaming
-  over WebSocket into an xterm.js panel (`crates/zcode-terminal`).
-- **Tool approvals** — risk classification (low→critical), expiring approval
-  requests with Allow once / Allow for session / Deny, persisted history.
-- **MCP client** — stdio JSON-RPC client with server management (add,
-  enable/disable, remove, ping, tool discovery); MCP tools surface to the
-  agent as `mcp__server__tool` (`crates/zcode-mcp`).
-- **Plugins & skills** — discovery of `plugin.json` manifests and `SKILL.md`
-  skills (workspace + user roots) with enable/disable and diagnostics;
-  skills are listed in the agent prompt (`crates/zcode-extensions`).
-- **Subagents** — bounded-concurrency delegation with read-only tool
-  allowlists by default and optional git-worktree isolation.
-- **Remote relay basics** — host registry with leases/heartbeats and an
-  acknowledged replayable event log (`/api/remote/*`).
-- **Context compaction** — char-budget transcript compaction that never
-  orphans tool results, plus a filesystem watcher streaming to the UI.
-- **Persistence** — SQLite (bundled rusqlite) sessions with full message/tool
-  history and a settings store, versioned schema (`crates/zcode-persistence`).
-- **Server** — Axum HTTP + Server-Sent Events + WebSocket API with optional
-  bearer-token auth, loopback binding by default (`crates/zcode-server`).
-- **CLI** — `zcode-rust` binary: interactive chat REPL, one-shot `--prompt`,
-  `serve`, `sessions`, `tools`, `doctor`, `init` (`crates/zcode-cli`).
-- **Frontend** — React + Vite web UI: session list, streaming chat with tool
-  cards, provider settings, and a tools panel (`frontend/`).
-- **Desktop** — Tauri 2 shell that auto-starts the embedded Rust server and loads the embedded UI (`apps/desktop/`); Windows NSIS installer builds verified incl. upgrade data-preservation (unsigned — see `docs/RELEASE_PROCESS.md`).
-- **CLI TUI** — full-screen ratatui interface (`zcode-rust tui`) sharing the same core, with REPL fallback on non-TTY outputs.
-- **Credentials** — API keys resolve from the environment first, then the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service); never stored in SQLite/config or echoed by any API.
-- **Browser fetch tool** — SSRF-guarded page fetch returning stripped text.
-- **Themes** — persisted dark/light toggle in the UI.
+  cancellation that aborts in-flight streams, context compaction, usage
+  accounting, per-turn persistence.
+- **Providers** — mock (offline), OpenAI-compatible (OpenRouter verified
+  live), Anthropic; profiles, model discovery, health checks
+  (`zcode-rust provider doctor`), retry on 429/5xx, reasoning/structured
+  output pass-through where supported.
+- **Credentials** — environment → OS keyring (Windows Credential Manager
+  verified live); secrets never stored in SQLite/config or returned by APIs.
+- **Tools** — confined read/write/edit/list/glob/grep, bash, full git
+  (checkpoints + restore, commit, checkout, worktrees), SSRF-guarded
+  `browser_fetch`, plugin subprocess tools, MCP bridge tools.
+- **Approvals** — risk classification (low→critical), expiring requests,
+  allow once / allow for session / deny, persisted history and audit log.
+- **Interactive terminal** — real PTY sessions (ConPTY) streaming into an
+  xterm.js pane; CLI TUI (ratatui) shares the same core.
+- **MCP** — stdio + Streamable HTTP client, server management
+  (add/enable/disable/remove/ping/discover), permission-gated tools.
+- **Plugins & skills** — discovery, enable/disable, capability gates
+  (default-deny `exec`/`net`), restricted subprocess execution with audit.
+- **Subagents** — bounded-concurrency delegation, read-only allowlist by
+  default, optional git-worktree isolation.
+- **Remote** — host registry with leases/heartbeats, acknowledged replay
+  log with dedup, authenticated cross-host execution.
+- **Persistence** — SQLite sessions/settings/approvals with migrations;
+  filesystem watcher streaming to the UI.
+- **Surfaces** — Windows desktop (embedded backend autostart, NSIS
+  installer), web UI, CLI REPL/TUI/one-shot — one shared Rust core.
+
+Partial/unsupported items (marketplace, automations, account/OAuth,
+browser automation/CUA, multi-hop relay, signed releases) are listed
+honestly in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) and
+[docs/ORIGINAL_ZCODE_PARITY_AUDIT.md](docs/ORIGINAL_ZCODE_PARITY_AUDIT.md).
 
 ## Architecture
 
 ```text
-frontend (React) ──HTTP/SSE/WS──▶ zcode-server (Axum)
-apps/desktop (Tauri) ─embeds──▶ zcode-server
-zcode-cli ───────────────▶ zcode-agent ──▶ zcode-provider (mock/OpenAI/Anthropic)
-                              │   └───────▶ zcode-tools (fs/bash/git, confined)
-                              └───────────▶ zcode-persistence (SQLite)
-zcode-core ◀── shared types / config / errors for every crate
+Tauri desktop ─embeds──┐
+CLI (REPL/TUI) ────────┼─▶ zcode-agent ──▶ zcode-provider (mock/OpenAI/Anthropic)
+React web UI ─HTTP/SSE─▶ zcode-server ──▶ zcode-tools (fs/bash/git/browser/MCP/plugin)
+                                        └─▶ zcode-persistence (SQLite)
+zcode-terminal (PTY) · zcode-mcp (stdio+HTTP) · zcode-extensions (plugins/skills)
+zcode-core ◀── shared types/config/errors for every crate
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/ARCHITECTURE_DECISIONS.md](docs/ARCHITECTURE_DECISIONS.md). The
-investigation of the original TypeScript monorepo (v4.2.0) is documented in
-[docs/ORIGINAL_ARCHITECTURE.md](docs/ORIGINAL_ARCHITECTURE.md).
+## Technology stack
 
-## Repository structure
+Rust workspace (Tokio, Axum, rusqlite/SQLite, reqwest/rustls, portable-pty,
+notify, keyring) · Tauri 2 desktop · React 18 + Vite + TypeScript frontend ·
+xterm.js terminal · GitHub Actions CI (fmt/clippy/tests/audit/builds).
 
-```text
-crates/
-  zcode-core/         shared types, config, errors
-  zcode-provider/     model providers (mock, OpenAI-compatible, Anthropic)
-  zcode-tools/        tool registry + filesystem/terminal/git tools
-  zcode-persistence/  SQLite sessions & settings
-  zcode-agent/        multi-turn agent runtime
-  zcode-server/       Axum HTTP/SSE/WebSocket server
-  zcode-cli/          zcode-rust binary
-apps/desktop/         Tauri 2 desktop shell (src-tauri)
-frontend/             React + Vite web UI
-docs/                 architecture, guides, parity tracking
-```
+## Installation (Windows)
 
-## Prerequisites
+1. Run the NSIS installer (`Zcode-Rust_0.1.0_x64-setup.exe`, unsigned —
+   SmartScreen: *More info → Run anyway*).
+2. Launch **Zcode-Rust** — the embedded backend starts automatically.
+3. Settings (gear) → provider kind `openai-compatible`, base URL
+   `https://openrouter.ai/api/v1`, model `meta/muse-ember-1.1:free`,
+   paste your API key under **API key (OS keyring)** → *Store key* →
+   *Save as profile & activate*.
+4. Start a task and chat. User data lives in `%APPDATA%\zcode-rust\` and
+   survives upgrades/uninstalls.
 
-- Rust stable (pinned by `rust-toolchain.toml`)
-- Node.js 20+ (frontend)
-- Tauri CLI + WebView2 only for the desktop shell (optional)
+See [docs/INSTALLATION.md](docs/INSTALLATION.md) for troubleshooting and
+development setup.
 
-## Quick start
-
-```powershell
-# 1. Build & test the Rust workspace
-cargo test --workspace
-
-# 2. Run a one-shot prompt with the offline mock provider (no API key)
-cargo run -p zcode-cli -- --workspace . --prompt "hello"
-
-# 3. Interactive REPL
-cargo run -p zcode-cli -- --workspace . chat
-
-# 4. Build the frontend and serve everything on http://127.0.0.1:3030
-npm --prefix frontend install
-npm --prefix frontend run build
-cargo run -p zcode-cli -- serve --port 3030 --frontend frontend/dist
-```
-
-## Model providers
-
-| `--provider` | Endpoint | API key env |
-| --- | --- | --- |
-| `mock` | offline (deterministic echo) | — |
-| `openai` | `--base-url` or `https://api.openai.com/v1` (`/chat/completions`, `/models`) | `OPENAI_API_KEY` |
-| `anthropic` | `--base-url` or `https://api.anthropic.com` (`/v1/messages`) | `ANTHROPIC_API_KEY` |
-
-```powershell
-$env:OPENAI_API_KEY = "sk-..."
-cargo run -p zcode-cli -- --provider openai --model gpt-4o-mini --prompt "review the README"
-```
-
-Keys are read from the environment or the OS credential store — never stored
-in config/SQLite or returned by the API. **Live-verified against OpenRouter
-(`meta/muse-ember-1.1:free`)**: conversation, multi-turn memory, tool calling,
-bug fixing, approvals, and cancellation all exercised against the real model
-(see [docs/LIVE_MODEL_TESTS.md](docs/LIVE_MODEL_TESTS.md)). See
-[docs/PROVIDER_GUIDE.md](docs/PROVIDER_GUIDE.md) and
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
-
-## Security
-
-Model output is treated as untrusted: tool arguments are validated, file
-paths are confined to the workspace (symlink/`..`-aware), writes and shell
-execution require `workspace_write`/`full` permission (default: `ask`, which
-denies them), commands are timeout-bounded, and the server binds loopback
-with optional bearer auth (`ZCODE_RUST_TOKEN`). Details:
-[docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md),
-[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md).
-
-## Testing
+## Development
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features        # 61 tests
+npm --prefix frontend install
 npm --prefix frontend run build
+cargo run -p zcode-cli -- serve --port 3030 --frontend frontend/dist
+cargo run -p zcode-cli -- provider doctor    # binary: zcode-rust
 ```
 
-Suites cover the mock provider, tool confinement/permissions, SQLite
-round-trips, the agent tool loop, and a real HTTP/SSE server test. See
-[docs/TESTING.md](docs/TESTING.md).
-
-## Desktop app
-
-The Tauri shell (`apps/desktop/`) embeds the same Rust server and loads the
-built frontend. It is excluded from the default Cargo workspace so headless
-CI stays toolchain-light:
-
+Desktop release build:
 ```powershell
-npm --prefix frontend run build
-cargo tauri dev --manifest-path apps/desktop/src-tauri/Cargo.toml
+cd apps/desktop/src-tauri
+npx --yes @tauri-apps/cli@^2 build --bundles nsis
 ```
 
-## Supported platforms
+## Security
 
-Windows, Linux, and macOS for the Rust core/CLI/server (the `bash` tool uses
-`cmd /C` on Windows and `sh -c` elsewhere). Cross-platform CI runs on Ubuntu;
-Windows is the primary development platform for this repository.
+Model output is untrusted: tool arguments are validated, paths confined to
+the workspace, writes/shell/network gated by permission modes + expiring
+approvals, commands timeout-bounded, SSRF-guarded fetching, loopback-bound
+server with optional bearer token, credentials only in env/OS keyring.
+Threat model and residual risks: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md),
+[docs/PLUGIN_SECURITY.md](docs/PLUGIN_SECURITY.md),
+[docs/FINAL_SECURITY_AUDIT.md](docs/FINAL_SECURITY_AUDIT.md).
 
-## Known limitations
+## Documentation
 
-Plugin subprocess tools run with argv-no-shell, scrubbed env, timeouts and
-approvals — but network access is not isolated, so only enable plugins you
-trust. MCP supports stdio and Streamable HTTP. There is no account/OAuth,
-CUA/OS automation, browser screenshots/JS, or voice support; see
-`docs/KNOWN_LIMITATIONS.md` for the full list.
-The full, honest list is in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)
-with per-feature status in [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md).
+[Features](docs/FEATURES.md) ·
+[Installation](docs/INSTALLATION.md) ·
+[Architecture](docs/ARCHITECTURE.md) ·
+[Parity audit](docs/ORIGINAL_ZCODE_PARITY_AUDIT.md) ·
+[UI parity report](docs/UI_PARITY_REPORT.md) ·
+[Live model tests](docs/LIVE_MODEL_TESTS.md) ·
+[Release process](docs/RELEASE_PROCESS.md) ·
+[Known limitations](docs/KNOWN_LIMITATIONS.md) ·
+[Changelog](CHANGELOG.md)
 
-## Development roadmap
+## Project structure
 
-1. MCP streamable-HTTP transport and plugin code execution with a trust sandbox.
-2. Multi-host remote relay routing and session owner leases.
-3. OS keyring credential storage and account provider resolution.
-4. Tauri auto-update and installer packaging (see docs/RELEASE_PROCESS.md).
+```text
+crates/  zcode-core · zcode-provider · zcode-tools · zcode-persistence
+         zcode-agent · zcode-server · zcode-cli · zcode-terminal
+         zcode-mcp · zcode-extensions
+apps/desktop/   Tauri 2 shell (src-tauri, excluded from workspace defaults)
+frontend/       React + Vite UI
+docs/           architecture, audits, guides, release docs
+screenshots/    genuine captures from the installed application
+```
 
-## Contributing
+## License & attribution
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The quality gate is
-fmt + clippy `-D warnings` + `cargo test --workspace` + frontend build.
-
-## Licensing and attribution
-
-Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). Zcode-Rust is
-an independent clean-room reimplementation inspired by the original ZCode
-project (also Apache-2.0); no original source code is included. Third-party
-dependencies are listed in [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).
+Apache-2.0 ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)). Zcode-Rust is an
+independent clean-room reimplementation inspired by the original ZCode
+project (also Apache-2.0); no original source code is included.

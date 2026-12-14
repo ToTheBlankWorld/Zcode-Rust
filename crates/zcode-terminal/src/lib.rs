@@ -92,6 +92,12 @@ impl TerminalManager {
         let cwd_path = self
             .confined_cwd(cwd.unwrap_or(&self.workspace_root))
             .map_err(|e| TerminalError::Other(e.to_string()))?;
+        // Strip the Windows verbatim prefix: cmd.exe rejects `\\?\` cwds
+        // as UNC paths and falls back to C:\Windows.
+        let cwd_path = match cwd_path.display().to_string().strip_prefix(r"\\?\") {
+            Some(stripped) => PathBuf::from(stripped),
+            None => cwd_path,
+        };
         let shell = Self::default_shell();
         let pty = native_pty_system();
         let pair = pty

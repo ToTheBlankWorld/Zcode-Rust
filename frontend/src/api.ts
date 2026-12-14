@@ -43,6 +43,7 @@ export const api = {
   createSession: (model?: string) => req<{ session: Session }>("/api/sessions", { method: "POST", body: JSON.stringify({ model }) }),
   getSession: (id: string) => req<{ session: Session }>(`/api/sessions/${id}`),
   deleteSession: (id: string) => req<any>(`/api/sessions/${id}`, { method: "DELETE" }),
+  renameSession: (id: string, title: string) => req<any>(`/api/sessions/${id}`, { method: "PUT", body: JSON.stringify({ title }) }),
   tools: () => req<{ tools: ToolSpec[] }>("/api/tools"),
   config: () => req<any>("/api/config"),
   settings: () => req<{ settings: Record<string, any> }>("/api/settings"),
@@ -54,9 +55,9 @@ export const api = {
 };
 
 /** POST chat and stream SSE `agent` events line-by-line. */
-export async function streamChat(sessionId: string, text: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
+export async function streamChat(sessionId: string, text: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal, model?: string): Promise<void> {
   const r = await fetch(`${API_BASE}/api/sessions/${sessionId}/chat`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }), signal,
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, model }), signal,
   });
   if (!r.ok || !r.body) throw new Error(`chat failed: ${r.status} ${await r.text().catch(() => "")}`);
   const reader = r.body.getReader();

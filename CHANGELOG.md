@@ -15,6 +15,17 @@
   ZCode v4.2.0, feature inventory, parity matrix, security model, guides).
 - CI workflow (fmt + clippy `-D warnings` + tests, frontend build).
 
+### Parity & completion pass (post-rc2)
+
+- UI restructured to match original ZCode layout: inset rounded panels,
+  288px nav sidebar (grouped/searchable tasks, rename/delete), centered
+  composer empty state with workspace + permission + model selectors,
+  right side-pane tabs (Files/Terminal/Tools/MCP/Plugins/Settings/Updates),
+  SVG icon set, dark/light themes, minimal Markdown rendering.
+- File explorer tab backed by the real tool engine; session rename API.
+- Live OpenRouter verification (Muse Ember 1.1) incl. mid-stream
+  cancellation fix; dependency audits clean; installer upgrade tested.
+
 ### Added in this cycle (M2–M10)
 
 - Interactive PTY terminals (`zcode-terminal`, xterm.js UI, WebSocket streaming).

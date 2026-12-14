@@ -44,6 +44,24 @@ impl AppState {
     /// Config with the active provider profile (if any) applied.
     pub fn effective_config(&self) -> AppConfig {
         let mut cfg = self.config.clone();
+        if let Ok(Some(v)) = self.store.get_setting("workspace_override") {
+            if let Some(ws) = v.as_str() {
+                let path = std::path::PathBuf::from(ws);
+                if path.is_dir() {
+                    cfg.workspace = path;
+                }
+            }
+        }
+        if let Ok(Some(v)) = self.store.get_setting("permission_mode") {
+            if let Some(m) = v.as_str() {
+                cfg.permission_mode = match m {
+                    "read_only" => zcode_core::PermissionMode::ReadOnly,
+                    "workspace_write" => zcode_core::PermissionMode::WorkspaceWrite,
+                    "full" => zcode_core::PermissionMode::Full,
+                    _ => zcode_core::PermissionMode::Ask,
+                };
+            }
+        }
         if let Ok(Some(active)) = self.store.get_setting("active_profile") {
             if let Some(id) = active.as_str() {
                 if let Ok(Some(profiles)) = self.store.get_setting("provider_profiles") {
@@ -200,10 +218,12 @@ async fn create_session(
     State(st): State<AppState>,
     Json(body): Json<SessionBody>,
 ) -> impl IntoResponse {
-    let ws = body
-        .workspace
-        .clone()
-        .unwrap_or_else(|| st.config.workspace.to_string_lossy().to_string());
+    let ws = body.workspace.clone().unwrap_or_else(|| {
+        st.effective_config()
+            .workspace
+            .to_string_lossy()
+            .to_string()
+    });
     let mut s = Session::new(
         ws,
         body.model
@@ -1438,6 +1458,53 @@ async fn activate_profile(
     Json(json!({"active": id})).into_response()
 }
 
+#[derive(Deserialize)]
+pub struct RenameBody {
+    pub title: String,
+}
+async fn rename_session(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<RenameBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let title = body.title.trim();
+    if title.is_empty() || title.len() > 200 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "title must be 1..200 chars"})),
+        )
+            .into_response();
+    }
+    match st.store.load_session(&id) {
+        Ok(Some(mut s)) => {
+            s.title = title.to_string();
+            s.touch();
+            match st.store.save_session(&s) {
+                Ok(()) => Json(json!({"session": s})).into_response(),
+                Err(e) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+                    .into_response(),
+            }
+        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "session not found"})),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -1464,7 +1531,10 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/config", get(get_config))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/sessions", get(list_sessions).post(create_session))
-        .route("/api/sessions/:id", get(get_session).delete(delete_session))
+        .route(
+            "/api/sessions/:id",
+            get(get_session).delete(delete_session).put(rename_session),
+        )
         .route("/api/sessions/:id/chat", post(chat_sse))
         .route("/api/sessions/:id/cancel", post(cancel_session))
         .route("/api/tools", get(list_tools))
@@ -2004,6 +2074,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sess["session"]["model"], "gpt-4o-mini");
+        // Rename + composer permission override round-trip
+        let sid2 = sess["session"]["id"].as_str().unwrap().to_string();
+        let renamed: Value = client
+            .put(format!("{base}/api/sessions/{sid2}"))
+            .json(&json!({"title": "Renamed check"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(renamed["session"]["title"], "Renamed check");
+        client
+            .put(format!("{base}/api/settings"))
+            .json(&json!({"values": {"permission_mode": "workspace_write"}}))
+            .send()
+            .await
+            .unwrap();
+        let cfg2: Value = client
+            .get(format!("{base}/api/config"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cfg2["config"]["permission_mode"], "workspace_write");
         // oauth is explicitly not invented
         let bad = client
             .post(format!("{base}/api/profiles"))

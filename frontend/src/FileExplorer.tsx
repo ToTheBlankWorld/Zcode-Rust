@@ -1,0 +1,59 @@
+import { useEffect, useState } from "react";
+import { api } from "./api";
+import { IconFolder } from "./icons";
+
+/** Workspace file browser backed by the real list_dir/read_file tools. */
+export default function FileExplorer() {
+  const [dir, setDir] = useState("");
+  const [entries, setEntries] = useState<string[]>([]);
+  const [preview, setPreview] = useState<{ path: string; text: string } | null>(null);
+  const [err, setErr] = useState("");
+
+  async function load(path: string) {
+    setErr("");
+    try {
+      const r = await api.execTool("list_dir", path ? { path } : {});
+      setEntries((r.result?.entries ?? []) as string[]);
+      setDir(path);
+    } catch (e: any) { setErr(String(e?.message ?? e)); }
+  }
+  useEffect(() => { void load(""); }, []);
+
+  async function open(entry: string) {
+    const rel = dir ? `${dir}/${entry.replace(/\/$/, "")}` : entry.replace(/\/$/, "");
+    if (entry.endsWith("/")) { await load(rel); return; }
+    try {
+      const r = await api.execTool("read_file", { path: rel });
+      setPreview({ path: rel, text: String(r.result?.content ?? "") });
+    } catch (e: any) { setErr(String(e?.message ?? e)); }
+  }
+
+  return (
+    <div>
+      <div className="file-crumbs">
+        <button onClick={() => void load("")}>⌂ root</button>
+        {dir && <button onClick={() => void load(dir.split("/").slice(0, -1).join("/"))}>↑ up</button>}
+        <span className="muted">{dir || "workspace"}</span>
+      </div>
+      {err && <p className="muted error-text">{err}</p>}
+      <div className="file-list">
+        {entries.map((e) => (
+          <button key={e} className="file-row" onClick={() => void open(e)}>
+            {e.endsWith("/") ? <IconFolder /> : <span className="file-dot" />}
+            <span>{e}</span>
+          </button>
+        ))}
+        {entries.length === 0 && !err && <p className="muted">Empty directory.</p>}
+      </div>
+      {preview && (
+        <div className="file-preview">
+          <div className="file-preview-head">
+            <span>{preview.path}</span>
+            <button onClick={() => setPreview(null)}>close</button>
+          </div>
+          <pre>{preview.text}</pre>
+        </div>
+      )}
+    </div>
+  );
+}

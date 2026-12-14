@@ -103,7 +103,16 @@ pub fn classify_risk(tool: &str, args: &Value) -> (RiskLevel, String) {
     }
     match tool {
         "write_file" | "edit_file" => (RiskLevel::Medium, "modifies workspace files".into()),
-        "git" => (RiskLevel::Low, "read-only git inspection".into()),
+        "git" => match args.get("op").and_then(|v| v.as_str()).unwrap_or("") {
+            "restore_checkpoint" | "checkout" => (
+                RiskLevel::High,
+                "destructive git operation (overwrites worktree files)".into(),
+            ),
+            "checkpoint" | "commit" | "worktree_create" => {
+                (RiskLevel::Medium, "modifies repository state".into())
+            }
+            _ => (RiskLevel::Low, "read-only git inspection".into()),
+        },
         _ => (RiskLevel::Low, "read-only workspace operation".into()),
     }
 }
@@ -379,6 +388,25 @@ impl ToolContext {
         let (risk, reason) = classify_risk(tool, args);
         self.gate(tool, risk, reason, args.clone()).await
     }
+    /// Destructive operations (checkpoint restore, branch checkout) require
+    /// Full mode or an explicit approval — even in workspace_write mode.
+    pub async fn require_full_or_approval(&self, tool: &str, args: &Value) -> Result<()> {
+        if self.approved_tools.contains(tool) || self.permission_mode == PermissionMode::Full {
+            return Ok(());
+        }
+        if self.permission_mode == PermissionMode::ReadOnly {
+            return Err(CoreError::PermissionDenied(format!(
+                "tool '{tool}' denied by read_only permission mode"
+            )));
+        }
+        let (risk, reason) = classify_risk(tool, args);
+        let risk = if risk == RiskLevel::Low {
+            RiskLevel::High
+        } else {
+            risk
+        };
+        self.gate(tool, risk, reason, args.clone()).await
+    }
     pub fn require_read(&self) -> Result<()> {
         Ok(())
     }
@@ -651,22 +679,150 @@ simple_tool!(BashTool, "bash", "Run a shell command in the workspace with timeou
             "stderr": truncate(&String::from_utf8_lossy(&out.stderr), 32_768)}))
     });
 
-simple_tool!(GitTool, "git", "Run a git read-only inspection command: git_status, git_log, git_diff, git_branch selected by 'op'. Read-only ops allowed in ask mode.",
-    obj_schema(json!({"op":{"type":"string","enum":["status","log","diff","branch"]},"args":{"type":"string"}}), &["op"]), args, ctx, {
-        ctx.cancel.check()?; ctx.require_read()?;
+/// Strip the Windows verbatim prefix (`\\?\`) — git rejects it in
+/// GIT_INDEX_FILE and worktree paths.
+fn plain_path(p: &Path) -> PathBuf {
+    let s = p.display().to_string();
+    match s.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => p.to_path_buf(),
+    }
+}
+
+async fn git_run(ws: &Path, git_args: &[String], index_file: Option<&Path>) -> Result<Value> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.args(git_args).current_dir(ws);
+    if let Some(idx) = index_file {
+        cmd.env("GIT_INDEX_FILE", plain_path(idx));
+    }
+    let out = tokio::time::timeout(std::time::Duration::from_secs(60), cmd.output())
+        .await
+        .map_err(|_| CoreError::Timeout("git timed out".into()))?
+        .map_err(|e| CoreError::Tool(format!("git not available: {e}")))?;
+    Ok(json!({
+        "exit_code": out.status.code(),
+        "stdout": truncate(&String::from_utf8_lossy(&out.stdout), 32_768),
+        "stderr": truncate(&String::from_utf8_lossy(&out.stderr), 8_192),
+    }))
+}
+async fn git_ok(ws: &Path, git_args: &[String], index_file: Option<&Path>) -> Result<String> {
+    let r = git_run(ws, git_args, index_file).await?;
+    if r["exit_code"].as_i64() == Some(0) {
+        Ok(r["stdout"].as_str().unwrap_or("").trim().to_string())
+    } else {
+        Err(CoreError::Tool(format!(
+            "git {} failed: {}",
+            git_args.join(" "),
+            r["stderr"]
+        )))
+    }
+}
+
+simple_tool!(GitTool, "git", "Git operations selected by 'op': status, log, diff, branch (read-only); checkpoint, commit, worktree_create, worktree_list; restore_checkpoint and checkout require full permission or approval.",
+    obj_schema(json!({"op":{"type":"string","enum":["status","log","diff","branch","checkpoint","restore_checkpoint","commit","checkout","worktree_create","worktree_list"]},"args":{"type":"string"},"ref":{"type":"string"},"message":{"type":"string"},"path":{"type":"string"},"branch":{"type":"string"}}), &["op"]), args, ctx, {
+        ctx.cancel.check()?;
         let op = arg_str(&args, "op")?;
         let extra = arg_opt(&args, "args").unwrap_or_default();
-        let git_args: Vec<String> = match op.as_str() {
-            "status" => vec!["status".into(), "--short".into(), "--branch".into()],
-            "log" => { let mut v = vec!["log".into(), "--oneline".into(), "-20".into()]; if !extra.is_empty() { v.push(extra); } v }
-            "diff" => { let mut v = vec!["diff".into(), "--stat".into()]; if !extra.is_empty() { v.push(extra); } v }
-            "branch" => vec!["branch".into(), "-a".into()],
-            _ => return Err(CoreError::InvalidInput(format!("unknown git op '{op}'"))),
-        };
         let ws = std::fs::canonicalize(&ctx.workspace)?;
-        let out = tokio::time::timeout(std::time::Duration::from_secs(30), tokio::process::Command::new("git").args(&git_args).current_dir(&ws).output()).await
-            .map_err(|_| CoreError::Timeout("git timed out".into()))?.map_err(|e| CoreError::Tool(format!("git not available: {e}")))?;
-        Ok(json!({"op": op, "exit_code": out.status.code(), "stdout": truncate(&String::from_utf8_lossy(&out.stdout), 32_768), "stderr": truncate(&String::from_utf8_lossy(&out.stderr), 8_192)}))
+        let sargs = |k: &str| arg_opt(&args, k).filter(|s| !s.is_empty());
+        match op.as_str() {
+            "status" | "log" | "diff" | "branch" | "worktree_list" => {
+                ctx.require_read()?;
+                let git_args: Vec<String> = match op.as_str() {
+                    "status" => vec!["status".into(), "--short".into(), "--branch".into()],
+                    "log" => { let mut v = vec!["log".into(), "--oneline".into(), "-20".into()]; if !extra.is_empty() { v.push(extra); } v }
+                    "diff" => { let mut v = vec!["diff".into(), "--stat".into()]; if !extra.is_empty() { v.push(extra); } v }
+                    "worktree_list" => vec!["worktree".into(), "list".into(), "--porcelain".into()],
+                    _ => vec!["branch".into(), "-a".into()],
+                };
+                let mut r = git_run(&ws, &git_args, None).await?;
+                r["op"] = json!(op);
+                Ok(r)
+            }
+            "checkpoint" => {
+                ctx.require_write_args("git_checkpoint", &args).await?;
+                let git_dir_s = git_ok(&ws, &["rev-parse".into(), "--git-dir".into()], None).await?;
+                let git_dir = { let p = Path::new(&git_dir_s); plain_path(&if p.is_absolute() { p.to_path_buf() } else { ws.join(p) }) };
+                let id = format!("{}-{}", zcode_core::now_ms(), std::process::id());
+                let index_file = git_dir.join(format!("zcode-rust-index-{id}"));
+                let result = async {
+                    git_ok(&ws, &["add".into(), "-A".into()], Some(&index_file)).await?;
+                    let tree = git_ok(&ws, &["write-tree".into()], Some(&index_file)).await?;
+                    let head = git_ok(&ws, &["rev-parse".into(), "HEAD".into()], None).await.unwrap_or_default();
+                    let msg = format!("zcode-rust checkpoint {id}");
+                    let mut ct = vec!["commit-tree".into(), tree.clone(), "-m".into(), msg];
+                    if !head.is_empty() { ct.insert(2, "-p".into()); ct.insert(3, head); }
+                    let commit = git_ok(&ws, &ct, Some(&index_file)).await?;
+                    let refname = format!("refs/zcode-rust/checkpoints/{id}");
+                    git_ok(&ws, &["update-ref".into(), refname.clone(), commit.clone()], None).await?;
+                    Ok::<Value, CoreError>(json!({"op": op, "checkpoint_id": id, "ref": refname, "commit": commit, "tree": tree}))
+                }.await;
+                let _ = std::fs::remove_file(&index_file);
+                let _ = std::fs::remove_file(format!("{}-lock", index_file.display()));
+                result
+            }
+            "restore_checkpoint" => {
+                ctx.require_full_or_approval("git_restore_checkpoint", &args).await?;
+                let refname = sargs("ref").or_else(|| (!extra.is_empty()).then(|| extra.clone()))
+                    .ok_or_else(|| CoreError::InvalidInput("restore_checkpoint requires 'ref'".into()))?;
+                // Validate the ref is one of our checkpoint refs or a commit-ish already known.
+                let exists = git_run(&ws, &["rev-parse".into(), "--verify".into(), format!("{refname}^{{commit}}")], None).await?;
+                if exists["exit_code"].as_i64() != Some(0) {
+                    return Err(CoreError::InvalidInput(format!("unknown git ref '{refname}'")));
+                }
+                git_ok(&ws, &["restore".into(), "--source".into(), refname.clone(), "--staged".into(), "--worktree".into(), ".".into()], None).await?;
+                let status = git_run(&ws, &["status".into(), "--short".into()], None).await?;
+                Ok(json!({"op": op, "ref": refname, "restored": true, "status_after": status["stdout"]}))
+            }
+            "commit" => {
+                ctx.require_write_args("git_commit", &args).await?;
+                let message = sargs("message").or_else(|| (!extra.is_empty()).then(|| extra.clone()))
+                    .ok_or_else(|| CoreError::InvalidInput("commit requires 'message'".into()))?;
+                git_ok(&ws, &["add".into(), "-A".into()], None).await?;
+                let mut r = git_run(&ws, &["commit".into(), "-m".into(), message], None).await?;
+                r["op"] = json!(op);
+                Ok(r)
+            }
+            "checkout" => {
+                ctx.require_full_or_approval("git_checkout", &args).await?;
+                let branch = sargs("branch").or_else(|| (!extra.is_empty()).then(|| extra.clone()))
+                    .ok_or_else(|| CoreError::InvalidInput("checkout requires 'branch'".into()))?;
+                let mut r = git_run(&ws, &["checkout".into(), branch], None).await?;
+                r["op"] = json!(op);
+                Ok(r)
+            }
+            "worktree_create" => {
+                ctx.require_write_args("git_worktree_create", &args).await?;
+                let rel = sargs("path").or_else(|| (!extra.is_empty()).then(|| extra.clone()))
+                    .ok_or_else(|| CoreError::InvalidInput("worktree_create requires 'path'".into()))?;
+                let ws_plain = plain_path(&ws);
+                let ws_parent = ws_plain.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ws_plain.clone());
+                // Resolve .. lexically: relative paths resolve against the
+                // workspace; absolute paths against their own root. The
+                // target must stay within the workspace's parent tree.
+                let rel_path = Path::new(&rel);
+                let mut norm = if rel_path.is_absolute() { PathBuf::new() } else { ws_plain.clone() };
+                for part in rel_path.components() {
+                    match part {
+                        std::path::Component::ParentDir => { norm.pop(); }
+                        std::path::Component::CurDir => {}
+                        std::path::Component::RootDir => norm.push(std::path::MAIN_SEPARATOR.to_string()),
+                        std::path::Component::Prefix(p) => norm.push(p.as_os_str()),
+                        std::path::Component::Normal(c) => norm.push(c),
+                    }
+                }
+                let norm = plain_path(&norm);
+                if !norm.starts_with(&ws_parent) || norm == ws_plain {
+                    return Err(CoreError::PathEscape(format!("worktree path '{rel}' must stay within {} and differ from the workspace itself", ws_parent.display())));
+                }
+                let mut wa = vec!["worktree".into(), "add".into(), plain_path(&norm).display().to_string()];
+                if let Some(branch) = sargs("branch") { wa.push("-b".into()); wa.push(branch); }
+                let mut r = git_run(&ws, &wa, None).await?;
+                r["op"] = json!(op); r["path"] = json!(norm.display().to_string());
+                Ok(r)
+            }
+            _ => Err(CoreError::InvalidInput(format!("unknown git op '{op}'"))),
+        }
     });
 
 fn truncate(s: &str, max: usize) -> String {
@@ -1043,6 +1199,75 @@ mod tests {
         };
         assert_eq!(mgr.request(req).await, ApprovalDecision::Deny);
         assert!(mgr.pending_list().is_empty());
+    }
+    #[tokio::test]
+    async fn git_checkpoint_and_restore() {
+        let dir = std::env::temp_dir().join(format!("zcode-git-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+        };
+        assert!(run(&["init", "-q"]).status.success());
+        assert!(run(&["config", "user.email", "t@example.com"])
+            .status
+            .success());
+        assert!(run(&["config", "user.name", "Tester"]).status.success());
+        std::fs::write(dir.join("f.txt"), "v1").unwrap();
+        assert!(run(&["add", "-A"]).status.success());
+        assert!(run(&["commit", "-qm", "initial"]).status.success());
+        let reg = default_registry();
+        let mut ctx = ToolContext::new(dir.clone());
+        ctx.permission_mode = PermissionMode::WorkspaceWrite;
+        // modify then checkpoint
+        std::fs::write(dir.join("f.txt"), "v2").unwrap();
+        let cp = reg
+            .execute("git", json!({"op": "checkpoint"}), &ctx)
+            .await
+            .unwrap();
+        let refname = cp["ref"].as_str().unwrap().to_string();
+        assert!(
+            refname.starts_with("refs/zcode-rust/checkpoints/"),
+            "cp: {cp}"
+        );
+        // modify again, restore requires full (or approval) - use Full here
+        std::fs::write(dir.join("f.txt"), "v3").unwrap();
+        let mut ctx_full = ToolContext::new(dir.clone());
+        ctx_full.permission_mode = PermissionMode::Full;
+        let restored = reg
+            .execute(
+                "git",
+                json!({"op": "restore_checkpoint", "ref": refname}),
+                &ctx_full,
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored["restored"], true);
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "v2");
+        // worktree create + list (path beside the workspace)
+        let wt = reg
+            .execute(
+                "git",
+                json!({"op": "worktree_create", "path": "../zcode-git-wt-test"}),
+                &ctx,
+            )
+            .await;
+        match &wt {
+            Ok(v) => assert_eq!(v["op"], "worktree_create"),
+            Err(e) => panic!("worktree_create failed: {e}"),
+        }
+        let list = reg
+            .execute("git", json!({"op": "worktree_list"}), &ctx)
+            .await
+            .unwrap();
+        assert!(list["stdout"].as_str().unwrap().contains("worktree"));
+        let _ = run(&["worktree", "remove", "--force", "../zcode-git-wt-test"]);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap().join("zcode-git-wt-test"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn risk_classification() {

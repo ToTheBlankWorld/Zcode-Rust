@@ -15,4 +15,5 @@ zcode-core = { path = "../zcode-core" }
 zcode-provider = { path = "../zcode-provider" }
 zcode-tools = { path = "../zcode-tools" }
 zcode-mcp = { path = "../zcode-mcp" }
+zcode-extensions = { path = "../zcode-extensions" }
 zcode-persistence = { path = "../zcode-persistence" }

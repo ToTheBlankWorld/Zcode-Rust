@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
 import TerminalPanel from "./TerminalPanel";
 import McpPanel from "./McpPanel";
+import ExtensionsPanel from "./ExtensionsPanel";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; }
 
@@ -119,6 +120,7 @@ export default function App() {
           <textarea value={toolArg} onChange={(e) => setToolArg(e.target.value)} rows={3} aria-label="tool arguments JSON" />
           {toolOut && <pre className="tool-out">{toolOut}</pre>}
         </section>
+        <ExtensionsPanel />
         <McpPanel />
         <TerminalPanel />
       </aside>

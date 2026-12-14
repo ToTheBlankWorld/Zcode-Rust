@@ -40,9 +40,22 @@ impl AppState {
             self.config.api_key(),
             120,
         );
-        AgentRuntime::new(self.config.clone(), provider, Some(self.store.clone()))
+        let mut rt = AgentRuntime::new(self.config.clone(), provider, Some(self.store.clone()))
             .with_approver(self.approvals.clone())
-            .with_mcp(self.mcp.clone())
+            .with_mcp(self.mcp.clone());
+        let disabled = self
+            .store
+            .get_setting("extensions_disabled")
+            .ok()
+            .flatten()
+            .map(|v| zcode_extensions::disabled_set(&v))
+            .unwrap_or_default();
+        rt.refresh_extensions(
+            &self.config.workspace.to_string_lossy(),
+            &self.config.data_dir,
+            &disabled,
+        );
+        rt
     }
     pub fn check_auth(
         &self,
@@ -695,6 +708,92 @@ async fn ping_mcp_server(
     }
 }
 
+#[derive(Deserialize)]
+pub struct ExtensionsQuery {
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct ExtensionToggleBody {
+    pub kind: String,
+    pub name: String,
+    pub enabled: bool,
+}
+fn discover_for(st: &AppState, workspace: &str) -> zcode_extensions::Extensions {
+    let disabled = st
+        .store
+        .get_setting("extensions_disabled")
+        .ok()
+        .flatten()
+        .map(|v| zcode_extensions::disabled_set(&v))
+        .unwrap_or_default();
+    zcode_extensions::discover(
+        std::path::Path::new(workspace),
+        &st.config.data_dir,
+        &disabled,
+    )
+}
+async fn list_extensions(
+    State(st): State<AppState>,
+    Query(q): Query<ExtensionsQuery>,
+) -> impl IntoResponse {
+    let ws = q
+        .workspace
+        .clone()
+        .unwrap_or_else(|| st.config.workspace.to_string_lossy().to_string());
+    Json(json!({"extensions": discover_for(&st, &ws)})).into_response()
+}
+async fn toggle_extension(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ExtensionToggleBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if body.kind != "plugin" && body.kind != "skill" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "kind must be plugin|skill"})),
+        )
+            .into_response();
+    }
+    let mut set = st
+        .store
+        .get_setting("extensions_disabled")
+        .ok()
+        .flatten()
+        .map(|v| zcode_extensions::disabled_set(&v))
+        .unwrap_or_default();
+    let key = format!("{}:{}", body.kind, body.name);
+    if body.enabled {
+        set.remove(&key);
+    } else {
+        set.insert(key);
+    }
+    let _ = st.store.set_setting(
+        "extensions_disabled",
+        &zcode_extensions::disabled_value(&set),
+    );
+    Json(json!({"updated": true, "disabled": zcode_extensions::disabled_value(&set)}))
+        .into_response()
+}
+async fn get_skill_content(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    Query(q): Query<ExtensionsQuery>,
+) -> impl IntoResponse {
+    let ws = q
+        .workspace
+        .clone()
+        .unwrap_or_else(|| st.config.workspace.to_string_lossy().to_string());
+    let ext = discover_for(&st, &ws);
+    match zcode_extensions::read_skill(&ext, &name) {
+        Ok(content) => Json(json!({"name": name, "content": content})).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e}))).into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/health", get(health))
@@ -722,6 +821,9 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/mcp/servers/:name/tools", get(list_mcp_tools))
         .route("/api/mcp/servers/:name/ping", post(ping_mcp_server))
         .route("/api/mcp/discover", get(discover_mcp))
+        .route("/api/extensions", get(list_extensions))
+        .route("/api/extensions/toggle", post(toggle_extension))
+        .route("/api/extensions/skills/:name", get(get_skill_content))
         .route("/api/approvals/pending", get(list_pending_approvals))
         .route("/api/approvals/history", get(approval_history))
         .route("/api/approvals/:id/decide", post(decide_approval))

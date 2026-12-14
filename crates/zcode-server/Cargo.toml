@@ -23,6 +23,7 @@ zcode-persistence = { path = "../zcode-persistence" }
 zcode-agent = { path = "../zcode-agent" }
 zcode-terminal = { path = "../zcode-terminal" }
 zcode-mcp = { path = "../zcode-mcp" }
+zcode-extensions = { path = "../zcode-extensions" }
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

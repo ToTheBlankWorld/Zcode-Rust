@@ -27,6 +27,7 @@ pub struct AgentRuntime {
     pub approved_tools: std::collections::HashSet<String>,
     pub approver: Option<Arc<dyn Approver>>,
     pub mcp: Option<Arc<zcode_mcp::McpManager>>,
+    pub extension_context: String,
 }
 impl AgentRuntime {
     pub fn new(config: AppConfig, provider: Arc<dyn ModelProvider>, store: Option<Store>) -> Self {
@@ -38,6 +39,7 @@ impl AgentRuntime {
             approved_tools: Default::default(),
             approver: None,
             mcp: None,
+            extension_context: String::new(),
         }
     }
     pub fn with_approver(mut self, approver: Arc<dyn Approver>) -> Self {
@@ -73,7 +75,17 @@ impl AgentRuntime {
         (count, errors)
     }
     pub fn system_prompt(&self, workspace: &str) -> String {
-        format!("You are Zcode-Rust, a coding agent working in workspace: {workspace}\nUse the available tools to read and modify files, run commands, and inspect git state. Prefer small, verifiable edits. Never invent file contents; read files before editing them. When a tool result is provided, continue from it instead of repeating the call.")
+        format!("You are Zcode-Rust, a coding agent working in workspace: {workspace}\nUse the available tools to read and modify files, run commands, and inspect git state. Prefer small, verifiable edits. Never invent file contents; read files before editing them. When a tool result is provided, continue from it instead of repeating the call.{}", self.extension_context)
+    }
+    /// (Re)discover skills/plugins for a workspace and refresh the prompt context.
+    pub fn refresh_extensions(
+        &mut self,
+        workspace: &str,
+        user_root: &std::path::Path,
+        disabled: &std::collections::HashSet<String>,
+    ) {
+        let ext = zcode_extensions::discover(std::path::Path::new(workspace), user_root, disabled);
+        self.extension_context = ext.prompt_context();
     }
     fn tool_context(&self, workspace: &str) -> ToolContext {
         let mut ctx = ToolContext::new(std::path::PathBuf::from(workspace));

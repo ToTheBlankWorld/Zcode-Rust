@@ -2140,6 +2140,7 @@ dependencies = [
  "tokio",
  "tracing",
  "zcode-core",
+ "zcode-extensions",
  "zcode-mcp",
  "zcode-persistence",
  "zcode-provider",
@@ -2175,6 +2176,14 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "zcode-extensions"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2232,6 +2241,7 @@ dependencies = [
  "uuid",
  "zcode-agent",
  "zcode-core",
+ "zcode-extensions",
  "zcode-mcp",
  "zcode-persistence",
  "zcode-provider",

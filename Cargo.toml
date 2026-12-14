@@ -10,6 +10,7 @@ members = [
  "crates/zcode-cli",
  "crates/zcode-terminal",
  "crates/zcode-mcp",
+ "crates/zcode-extensions",
 ]
 default-members = [
  "crates/zcode-core",
@@ -21,6 +22,7 @@ default-members = [
  "crates/zcode-cli",
  "crates/zcode-terminal",
  "crates/zcode-mcp",
+ "crates/zcode-extensions",
 ]
 exclude = ["apps/desktop/src-tauri"]
 

@@ -1438,12 +1438,11 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(
+        assert!(
             r["result"]["summary"]
                 .as_str()
                 .unwrap()
                 .contains("summarize the workspace"),
-            true,
             "resp: {r}"
         );
         let batch: Value = client.post(format!("{base}/api/subagents/batch")).json(&json!({"concurrency": 2, "tasks": [{"prompt": "alpha task"}, {"prompt": "beta task"}]})).send().await.unwrap().json().await.unwrap();

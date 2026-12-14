@@ -99,7 +99,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 |---|---|
 | 🦀 Backend | Rust · Tokio · Axum · Tower · rusqlite (SQLite) · reqwest/rustls · portable-pty · notify · keyring |
 | 🖥️ Desktop | Tauri 2 (embedded Rust backend, NSIS installer) |
-| 🎨 Frontend | React 18 · Vite · TypeScript · xterm.js |
+| 🎨 Frontend | React 18 · Vite · TypeScript · Tailwind CSS (shadcn-style) · Radix UI · Lucide · xterm.js |
 | 🧪 Quality | cargo fmt/clippy `-D warnings` · 61 tests · cargo audit · npm audit · GitHub Actions |
 
 ## 📥 Installation (Windows)
@@ -168,7 +168,7 @@ logs, or API responses. Details: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
 
 ## 📦 Release status
 
-- **Current:** `v0.1.0-rc5` — live-verified against OpenRouter/Muse Ember 1.1
+- **Current:** `v0.1.0-rc7` — live-verified against OpenRouter/Muse Ember 1.1
 - **Installer:** unsigned (signing certificate = owner-provided secret);
   upgrade-safe user data, secure update pipeline wired but disabled
 - **Attribution:** Apache-2.0 ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) —

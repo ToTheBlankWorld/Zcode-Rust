@@ -1,0 +1,26 @@
+[package]
+name = "zcode-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+axum.workspace = true
+tower-http.workspace = true
+tower.workspace = true
+futures-util.workspace = true
+uuid = { version = "1", features = ["v4"] }
+zcode-core = { path = "../zcode-core" }
+zcode-provider = { path = "../zcode-provider" }
+zcode-tools = { path = "../zcode-tools" }
+zcode-persistence = { path = "../zcode-persistence" }
+zcode-agent = { path = "../zcode-agent" }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

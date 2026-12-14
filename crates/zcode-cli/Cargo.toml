@@ -1,0 +1,26 @@
+[package]
+name = "zcode-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "zcode-rust"
+path = "src/main.rs"
+
+[dependencies]
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+uuid = { version = "1", features = ["v4"] }
+zcode-core = { path = "../zcode-core" }
+zcode-provider = { path = "../zcode-provider" }
+zcode-tools = { path = "../zcode-tools" }
+zcode-persistence = { path = "../zcode-persistence" }
+zcode-agent = { path = "../zcode-agent" }
+zcode-server = { path = "../zcode-server" }

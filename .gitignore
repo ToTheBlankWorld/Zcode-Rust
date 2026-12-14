@@ -1,0 +1,9 @@
+target/
+node_modules/
+frontend/dist/
+.zcode-rust/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+.env

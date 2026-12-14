@@ -1,0 +1,52 @@
+export interface SessionSummary { id: string; title: string; workspace: string; model: string; updated_at: number; message_count: number; }
+export interface Session { id: string; title: string; workspace: string; model: string; messages: any[]; }
+export interface ToolSpec { name: string; description: string; parameters: any; }
+export type AgentEvent =
+  | { type: "text_delta"; text: string }
+  | { type: "tool_call_start"; id: string; name: string; arguments: any }
+  | { type: "tool_result"; id: string; name: string; output: string; success: boolean }
+  | { type: "usage"; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } }
+  | { type: "done"; turns: number }
+  | { type: "error"; message: string };
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json() as Promise<T>;
+}
+export const api = {
+  health: () => req<any>("/health"),
+  sessions: () => req<{ sessions: SessionSummary[] }>("/api/sessions"),
+  createSession: (model?: string) => req<{ session: Session }>("/api/sessions", { method: "POST", body: JSON.stringify({ model }) }),
+  getSession: (id: string) => req<{ session: Session }>(`/api/sessions/${id}`),
+  deleteSession: (id: string) => req<any>(`/api/sessions/${id}`, { method: "DELETE" }),
+  tools: () => req<{ tools: ToolSpec[] }>("/api/tools"),
+  config: () => req<any>("/api/config"),
+  settings: () => req<{ settings: Record<string, any> }>("/api/settings"),
+  saveSettings: (values: Record<string, any>) => req<any>("/api/settings", { method: "PUT", body: JSON.stringify({ values }) }),
+  cancel: (id: string) => req<any>(`/api/sessions/${id}/cancel`, { method: "POST" }),
+  execTool: (name: string, arguments_: any) => req<any>("/api/tools/execute", { method: "POST", body: JSON.stringify({ name, arguments: arguments_ }) }),
+};
+
+/** POST chat and stream SSE `agent` events line-by-line. */
+export async function streamChat(sessionId: string, text: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
+  const r = await fetch(`/api/sessions/${sessionId}/chat`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }), signal,
+  });
+  if (!r.ok || !r.body) throw new Error(`chat failed: ${r.status} ${await r.text().catch(() => "")}`);
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.indexOf("\n\n")) >= 0) {
+      const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
+      const dataLines = frame.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim());
+      if (!dataLines.length) continue;
+      try { onEvent(JSON.parse(dataLines.join("\n")) as AgentEvent); } catch { /* keepalive / partial */ }
+    }
+  }
+}

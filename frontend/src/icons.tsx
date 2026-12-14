@@ -17,6 +17,7 @@ export {
   RefreshCw as IconRefresh,
   ChevronLeft as IconChevronLeft,
   ChevronRight as IconChevronRight,
+  ChevronDown as IconChevronDown,
   PanelRight as IconPanel,
   Wrench as IconWrench,
   Sparkles as IconSparkle,

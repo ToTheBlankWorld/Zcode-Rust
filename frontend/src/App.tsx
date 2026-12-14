@@ -9,9 +9,12 @@ import FileExplorer from "./FileExplorer";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown,
 } from "./icons";
 import { Button } from "./components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
+import { TooltipProvider, Tip } from "./components/ui/tooltip";
 import { Badge } from "./components/ui/badge";
 import { Skeleton } from "./components/ui/skeleton";
 
@@ -290,6 +293,7 @@ export default function App() {
   const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
 
   return (
+    <TooltipProvider>
     <div className={`shell ${paneTab ? "pane-open" : ""}`}>
       <aside className="sidebar">
         <div className="brand-row">
@@ -338,8 +342,8 @@ export default function App() {
           <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
           <span className="status-text">{online ? "Local server" : "Offline"}</span>
           <span className="spacer" />
-          <button className="icon-btn" title={theme === "dark" ? "Light theme" : "Dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <IconSun /> : <IconMoon />}</button>
-          <button className={`icon-btn ${paneTab === "settings" ? "active" : ""}`} title="Settings" onClick={() => openPane("settings")}><IconGear /></button>
+          <Tip label={theme === "dark" ? "Light theme" : "Dark theme"}><button className="icon-btn" aria-label="Toggle theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <IconSun /> : <IconMoon />}</button></Tip>
+          <Tip label="Settings"><button className={`icon-btn ${paneTab === "settings" ? "active" : ""}`} aria-label="Settings" onClick={() => openPane("settings")}><IconGear /></button></Tip>
         </div>
       </aside>
 
@@ -385,12 +389,19 @@ export default function App() {
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
             <div className="composer-row">
               <button type="button" className="icon-btn" title="Browse files" onClick={() => openPane("files")}><IconPlus /></button>
-              <select className="perm-select" value={permissionMode} onChange={(e) => void changePermission(e.target.value)} aria-label="Permission mode">
-                <option value="ask">Ask before changes</option>
-                <option value="read_only">Read-only</option>
-                <option value="workspace_write">Auto-approve edits</option>
-                <option value="full">Full access</option>
-              </select>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="sm" className="perm-trigger" aria-label="Permission mode">
+                    {permissionMode === "ask" ? "Ask before changes" : permissionMode === "read_only" ? "Read-only" : permissionMode === "workspace_write" ? "Auto-approve edits" : "Full access"}
+                    <IconChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  {([["ask", "Ask before changes"], ["read_only", "Read-only"], ["workspace_write", "Auto-approve edits"], ["full", "Full access"]] as const).map(([v, label]) => (
+                    <DropdownMenuItem key={v} checked={permissionMode === v} onSelect={() => void changePermission(v)}>{label}</DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <span className="spacer" />
               <Badge tone="rust" className="hidden lg:inline-flex">{providerKind}</Badge>
               <input className="model-input" value={model} onChange={(e) => setModel(e.target.value)} list="model-list" aria-label="Model" />
@@ -416,63 +427,69 @@ export default function App() {
 
       {paneTab && (
         <aside className="pane">
-          <div className="pane-head">
-            {(["files", "terminal", "tools", "mcp", "plugins", "settings", "updates"] as const).map((tab) => (
-              <button key={tab} className={paneTab === tab ? "active" : ""} onClick={() => setPaneTab(tab)}>{tab === "settings" ? <IconGear /> : tab === "terminal" ? <IconTerminal /> : tab === "files" ? <IconFolder /> : tab === "tools" ? <IconWrench /> : tab === "mcp" ? <IconBlocks /> : tab === "updates" ? <IconRefresh /> : <IconKey />}{tab}</button>
-            ))}
-            <button className="icon-btn" onClick={() => setPaneTab(null)} title="Close panel"><IconX /></button>
-          </div>
-          <div className="pane-body">
-            {paneTab === "files" && <FileExplorer />}
-            {paneTab === "terminal" && <TerminalPanel />}
-            {paneTab === "mcp" && <McpPanel />}
-            {paneTab === "plugins" && <ExtensionsPanel />}
-            {paneTab === "updates" && <UpdatePanel />}
-            {paneTab === "tools" && (
-              <section>
-                <h3>Tools</h3>
-                <p className="muted">Direct execution (permission-checked). Agent calls appear in the conversation.</p>
-                {tools.map((t) => (
-                  <div key={t.name} className="tool-row"><span>{t.name}</span><button onClick={() => void runTool(t.name)}>run</button></div>
-                ))}
-                <textarea value={toolArg} onChange={(e) => setToolArg(e.target.value)} rows={3} aria-label="tool arguments JSON" />
-                {toolOut && <pre className="tool-out">{toolOut}</pre>}
-              </section>
-            )}
-            {paneTab === "settings" && (
-              <section>
-                <h3>Provider &amp; model</h3>
-                <p className="muted">{status}</p>
-                <label>Kind
-                  <select value={providerKind} onChange={(e) => setProviderKind(e.target.value)}>
-                    <option value="mock">mock (offline)</option>
-                    <option value="openai">openai-compatible</option>
-                    <option value="anthropic">anthropic</option>
-                  </select>
-                </label>
-                <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} /></label>
-                <label>Base URL<input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" /></label>
-                <button onClick={() => void saveSettingsProfile()}>Save as profile &amp; activate</button>
-                {profiles.length > 0 && (
-                  <div className="profile-list">
-                    <h4>Profiles</h4>
-                    {profiles.map((p: any) => (
-                      <div key={p.id} className="tool-row">
-                        <span>{p.name} · {p.model || p.kind}</span>
-                        <button onClick={() => void activateProfile(p.id)}>activate</button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <CredentialPanel />
-                <div className="pane-actions">
-                  <button className="icon-btn" title="Toggle panel" onClick={() => setPaneTab(null)}><IconPanel /></button>
-                </div>
-              </section>
-            )}
-          </div>
+          <Tabs value={paneTab} onValueChange={(v) => setPaneTab(v as PaneTab)} className="flex min-h-0 flex-1 flex-col">
+            <div className="pane-head">
+              <TabsList>
+                <TabsTrigger value="files"><IconFolder />Files</TabsTrigger>
+                <TabsTrigger value="terminal"><IconTerminal />Terminal</TabsTrigger>
+                <TabsTrigger value="tools"><IconWrench />Tools</TabsTrigger>
+                <TabsTrigger value="mcp"><IconBlocks />MCP</TabsTrigger>
+                <TabsTrigger value="plugins"><IconKey />Plugins</TabsTrigger>
+                <TabsTrigger value="settings"><IconGear />Settings</TabsTrigger>
+                <TabsTrigger value="updates"><IconRefresh />Updates</TabsTrigger>
+              </TabsList>
+              <Tip label="Close panel"><button className="icon-btn" onClick={() => setPaneTab(null)} aria-label="Close panel"><IconX /></button></Tip>
+            </div>
+            <div className="pane-body">
+              <TabsContent value="files"><FileExplorer /></TabsContent>
+              <TabsContent value="terminal"><TerminalPanel /></TabsContent>
+              <TabsContent value="mcp"><McpPanel /></TabsContent>
+              <TabsContent value="plugins"><ExtensionsPanel /></TabsContent>
+              <TabsContent value="updates"><UpdatePanel /></TabsContent>
+              <TabsContent value="tools">
+                <section>
+                  <h3>Tools</h3>
+                  <p className="muted">Direct execution (permission-checked). Agent calls appear in the conversation.</p>
+                  {tools.map((t) => (
+                    <div key={t.name} className="tool-row"><span>{t.name}</span><button onClick={() => void runTool(t.name)}>run</button></div>
+                  ))}
+                  <textarea value={toolArg} onChange={(e) => setToolArg(e.target.value)} rows={3} aria-label="tool arguments JSON" />
+                  {toolOut && <pre className="tool-out">{toolOut}</pre>}
+                </section>
+              </TabsContent>
+              <TabsContent value="settings">
+                <section>
+                  <h3>Provider &amp; model</h3>
+                  <p className="muted">{status}</p>
+                  <label>Kind
+                    <select value={providerKind} onChange={(e) => setProviderKind(e.target.value)}>
+                      <option value="mock">mock (offline)</option>
+                      <option value="openai">openai-compatible</option>
+                      <option value="anthropic">anthropic</option>
+                    </select>
+                  </label>
+                  <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} /></label>
+                  <label>Base URL<input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" /></label>
+                  <Button onClick={() => void saveSettingsProfile()}>Save as profile &amp; activate</Button>
+                  {profiles.length > 0 && (
+                    <div className="profile-list">
+                      <h4>Profiles</h4>
+                      {profiles.map((p: any) => (
+                        <div key={p.id} className="tool-row">
+                          <span>{p.name} · {p.model || p.kind}</span>
+                          <button onClick={() => void activateProfile(p.id)}>activate</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <CredentialPanel />
+                </section>
+              </TabsContent>
+            </div>
+          </Tabs>
         </aside>
       )}
     </div>
+    </TooltipProvider>
   );
 }

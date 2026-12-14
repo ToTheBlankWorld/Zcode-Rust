@@ -55,7 +55,7 @@ and Tauri desktop shell implemented in Rust.
   `serve`, `sessions`, `tools`, `doctor`, `init` (`crates/zcode-cli`).
 - **Frontend** — React + Vite web UI: session list, streaming chat with tool
   cards, provider settings, and a tools panel (`frontend/`).
-- **Desktop** — Tauri 2 shell that auto-starts the embedded Rust server and loads the embedded UI (`apps/desktop/`); Windows NSIS installer builds verified (unsigned — see `docs/RELEASE_PROCESS.md`).
+- **Desktop** — Tauri 2 shell that auto-starts the embedded Rust server and loads the embedded UI (`apps/desktop/`); Windows NSIS installer builds verified incl. upgrade data-preservation (unsigned — see `docs/RELEASE_PROCESS.md`).
 - **CLI TUI** — full-screen ratatui interface (`zcode-rust tui`) sharing the same core, with REPL fallback on non-TTY outputs.
 - **Credentials** — API keys resolve from the environment first, then the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service); never stored in SQLite/config or echoed by any API.
 - **Browser fetch tool** — SSRF-guarded page fetch returning stripped text.

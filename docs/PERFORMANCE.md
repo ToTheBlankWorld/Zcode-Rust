@@ -4,7 +4,7 @@ Methodology: measure with the real binary on the development machine
 (Windows, Rust 1.100 stable, debug builds unless noted). Numbers below are
 from this session's executions — re-measure before quoting elsewhere.
 
-- Test suite: full `cargo test --workspace --all-features` — 52 tests pass;
+- Test suite: full `cargo test --workspace --all-features` — 60 tests pass;
   wall-clock ~6.1 s including cargo overhead on this machine (debug build).
   PTY/watcher tests are the slowest individual cases.
 - CLI startup: `zcode-rust doctor` (already-built debug binary) completes
@@ -21,3 +21,14 @@ Known hot spots to profile before optimizing: prompt-sized message cloning
 in the agent loop (full history each turn), single-Mutex SQLite access
 (serializes concurrent subagent persistence), and per-request MCP tool
 rediscovery on chat turns (cached tools are reused when already connected).
+
+## Release measurements (2026-12-14, this machine, Windows)
+
+- Release desktop (`zcode-desktop.exe`, NSIS-built): window + embedded
+  backend healthy within ~6 s of launch in the harness (sleep-bounded
+  upper estimate); idle working set **29.7 MB**, idle CPU delta **0.00 s
+  over 5 s**.
+- Release CLI (`zcode-rust doctor`): **~18 ms** wall-clock.
+- Installer: `Zcode-Rust_0.1.0_x64-setup.exe` 5,042,482 bytes,
+  SHA-256 `228C896A61AF0F2E379FFB21AA196F83DF1BD536840A2DDE7E30E49F8840DFB7`
+  (unsigned build from this hardening pass; verify with `Get-FileHash`).

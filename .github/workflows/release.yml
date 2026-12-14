@@ -25,7 +25,7 @@ jobs:
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
           if ($env:TAURI_KEY_PRESENT -eq 'true') {
-            @{ plugins = @{ updater = @{ active = $true; pubkey = $env:TAURI_UPDATER_PUBKEY; endpoints = @("https://updates.example.invalid/zcode/latest.json") } } } | ConvertTo-Json -Depth 6 | Set-Content tauri-override.json
+            @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ active = $true; pubkey = $env:TAURI_UPDATER_PUBKEY; endpoints = @("https://updates.example.invalid/zcode/latest.json") } } } | ConvertTo-Json -Depth 6 | Set-Content tauri-override.json
           } else {
             @{ bundle = @{ createUpdaterArtifacts = $false } } | ConvertTo-Json -Depth 6 | Set-Content tauri-override.json
           }

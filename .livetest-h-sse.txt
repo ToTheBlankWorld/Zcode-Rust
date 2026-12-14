@@ -1,0 +1,93 @@
+event: agent
+data: {"type":"text_delta","text":""}
+
+event: agent
+data: {"type":"text_delta","text":"# From Abacus to Artificial Intelligence: The Entire History of Computing\n\nComputing"}
+
+event: agent
+data: {"type":"text_delta","text":" did not begin with silicon, electricity, or even machines. It began with the human need to"}
+
+event: agent
+data: {"type":"text_delta","text":" count, to remember, and to predict. Long before a computer was a box"}
+
+event: agent
+data: {"type":"text_delta","text":" on a desk, it was a person, a set of stones, a pattern"}
+
+event: agent
+data: {"type":"text_delta","text":" of notches, or a carefully trained memory. The history of computing is therefore"}
+
+event: agent
+data: {"type":"text_delta","text":" not only the history of technology, but the history of how human beings externalized thought"}
+
+event: agent
+data: {"type":"text_delta","text":" — how we learned to store numbers outside our bodies, to manipulate symbols by rule"}
+
+event: agent
+data: {"type":"text_delta","text":", and eventually to build machines that could follow those rules faster, more reliably, and more autonom"}
+
+event: agent
+data: {"type":"text_delta","text":"ously than we could ourselves. From the abacus in ancient marketplaces to large"}
+
+event: agent
+data: {"type":"text_delta","text":" language models trained on the text of the internet, the arc is continuous: each"}
+
+event: agent
+data: {"type":"text_delta","text":" generation of tools made calculation cheaper, more abstract, and more widely available, and each"}
+
+event: agent
+data: {"type":"text_delta","text":" shift changed not only what could be calculated, but who could calculate, and for"}
+
+event: agent
+data: {"type":"text_delta","text":" what purpose.\n\nThe earliest computing aids were physical and tactile. In Mesopotamia, Egypt"}
+
+event: agent
+data: {"type":"text_delta","text":", Greece, China, and Rome, merchants and administrators used counting boards and ab"}
+
+event: agent
+data: {"type":"text_delta","text":"aci — frames with beads or pebbles moved along grooves to represent place value. The Chinese"}
+
+event: agent
+data: {"type":"text_delta","text":" suanpan, the Japanese soroban derived from it, and the Roman abacus all"}
+
+event: agent
+data: {"type":"text_delta","text":" embodied a profound insight: position matters. A bead in the units column is worth one"}
+
+event: agent
+data: {"type":"text_delta","text":", in the tens column ten, in the hundreds a hundred. By moving beads, an"}
+
+event: agent
+data: {"type":"text_delta","text":" operator could add, subtract, multiply, and divide without writing intermediate results, using"}
+
+event: agent
+data: {"type":"text_delta","text":" the device as both memory and processor. The abacus persisted for millennia because it was fast"}
+
+event: agent
+data: {"type":"text_delta","text":", portable, and required no power. Even today, trained soroban operators can outperform"}
+
+event: agent
+data: {"type":"text_delta","text":" early electronic calculators for simple arithmetic, a reminder that computing began as a skilled human practice"}
+
+event: agent
+data: {"type":"text_delta","text":" supported by a simple mechanical aid.\n\nAlongside the abacus developed other aids to"}
+
+event: agent
+data: {"type":"text_delta","text":" reckoning. Babylonian astronomers used sexagesimal arithmetic and clay tablets to predict"}
+
+event: agent
+data: {"type":"text_delta","text":" eclipses. Egyptian scribes used unit fractions. In the medieval Islamic world, mathematicians"}
+
+event: agent
+data: {"type":"text_delta","text":" such as al-Khwarizmi — whose name gives us the word \"algorithm\" — systemat"}
+
+event: agent
+data: {"type":"text_delta","text":"ized procedures for solving equations, while scholars in India developed the decimal place-value system with"}
+
+event: agent
+data: {"type":"text_delta","text":" zero that would eventually make modern arithmetic possible. In Europe, the introduction of Hindu-Arabic"}
+
+event: agent
+data: {"type":"text_delta","text":" numerals in the thirteenth century, popularized by Fibonacci, slowly displaced Roman"}
+
+event: agent
+data: {"type":"error","message":"cancelled"}
+

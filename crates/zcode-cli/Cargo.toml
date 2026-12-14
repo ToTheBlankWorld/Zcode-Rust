@@ -25,5 +25,5 @@ zcode-persistence = { path = "../zcode-persistence" }
 zcode-agent = { path = "../zcode-agent" }
 zcode-server = { path = "../zcode-server" }
 async-trait.workspace = true
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30"
+crossterm = "0.29"

@@ -232,9 +232,11 @@ impl zcode_tools::Approver for StdinApprover {
 
 fn runtime(cfg: &AppConfig) -> AgentRuntime {
     let store = Store::open(&cfg.db_path()).ok();
+    let keyring = zcode_provider::credentials::KeyringCredentialStore::default();
+    let api_key = zcode_provider::credentials::resolve_api_key(cfg, Some(&keyring));
     AgentRuntime::new(
         cfg.clone(),
-        build_provider(cfg.provider, &cfg.base_url, cfg.api_key(), 120),
+        build_provider(cfg.provider, &cfg.base_url, api_key, 120),
         store,
     )
     .with_approver(std::sync::Arc::new(StdinApprover))

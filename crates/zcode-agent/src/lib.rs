@@ -273,20 +273,40 @@ impl AgentRuntime {
                     }
                 }
             });
-            let resp = match self.provider.stream(req, chunk_tx).await {
-                Ok(r) => r,
-                Err(e) => {
-                    forwarder.abort();
-                    let _ = events
-                        .send(AgentEvent::Error {
-                            message: e.to_string(),
-                        })
-                        .await;
-                    phase = Phase::Failed;
-                    if let Some(a) = &self.approver {
-                        a.clear_event_sender().await;
+            // Run the provider stream in a task so cancellation can abort
+            // it mid-flight (dropping the future closes the HTTP stream),
+            // not just between turns.
+            let provider2 = self.provider.clone();
+            let mut stream_handle =
+                tokio::spawn(async move { provider2.stream(req, chunk_tx).await });
+            let resp = loop {
+                tokio::select! {
+                    joined = &mut stream_handle => {
+                        match joined {
+                            Ok(Ok(r)) => break r,
+                            Ok(Err(e)) => {
+                                forwarder.abort();
+                                let _ = events.send(AgentEvent::Error { message: e.to_string() }).await;
+                                phase = Phase::Failed;
+                                if let Some(a) = &self.approver { a.clear_event_sender().await; }
+                                return Err(CoreError::Provider(e.to_string()));
+                            }
+                            Err(e) => {
+                                forwarder.abort();
+                                if let Some(a) = &self.approver { a.clear_event_sender().await; }
+                                return Err(CoreError::Provider(e.to_string()));
+                            }
+                        }
                     }
-                    return Err(CoreError::Provider(e.to_string()));
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                        if active_cancel.is_cancelled() {
+                            stream_handle.abort();
+                            forwarder.abort();
+                            let _ = events.send(AgentEvent::Error { message: "cancelled".into() }).await;
+                            if let Some(a) = &self.approver { a.clear_event_sender().await; }
+                            return Err(CoreError::Cancelled);
+                        }
+                    }
                 }
             };
             let _ = forwarder.await;
@@ -776,6 +796,57 @@ mod tests {
             .unwrap();
         assert!(!dir.join("nope.txt").exists());
         assert!(out.summary.contains("write unavailable"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancellation_aborts_inflight_stream() {
+        use zcode_provider::{ModelProvider, StreamChunk};
+        struct SlowProvider;
+        #[async_trait::async_trait]
+        impl ModelProvider for SlowProvider {
+            fn name(&self) -> &str {
+                "slow"
+            }
+            async fn stream(
+                &self,
+                _req: ChatRequest,
+                tx: mpsc::Sender<StreamChunk>,
+            ) -> zcode_provider::Result<zcode_provider::ProviderResponse> {
+                let _ = tx.send(StreamChunk::TextDelta("partial".into())).await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                Ok(zcode_provider::ProviderResponse {
+                    message: Message::new(zcode_core::Role::Assistant, "late"),
+                    usage: Default::default(),
+                    finish_reason: "stop".into(),
+                })
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("zcode-cancel-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AppConfig::new(dir.clone());
+        let rt = Arc::new(AgentRuntime::new(cfg, Arc::new(SlowProvider), None));
+        let cancel = CancelToken::new();
+        let cancel2 = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            cancel2.cancel();
+        });
+        let mut sess = Session::new(dir.to_string_lossy().to_string(), "slow-1");
+        let (tx, _rx) = mpsc::channel::<AgentEvent>(64);
+        let started = std::time::Instant::now();
+        let result = rt
+            .run_turn(&mut sess, "long essay please", cancel, tx)
+            .await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "cancel must abort promptly, took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            matches!(result, Err(CoreError::Cancelled)),
+            "got: {result:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

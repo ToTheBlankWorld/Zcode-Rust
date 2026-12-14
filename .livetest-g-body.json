@@ -1,0 +1,1 @@
+{"text":"Use the write_file tool exactly once to create denied.txt containing the text: should-not-exist. Do not use any other tool."}

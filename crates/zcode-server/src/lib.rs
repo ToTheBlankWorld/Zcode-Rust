@@ -17,6 +17,7 @@ use zcode_agent::AgentRuntime;
 use zcode_core::{AgentEvent, AppConfig, Session};
 use zcode_persistence::Store;
 use zcode_provider::build_provider;
+use zcode_terminal::TerminalManager;
 use zcode_tools::CancelToken;
 
 #[derive(Clone)]
@@ -24,6 +25,7 @@ pub struct AppState {
     pub config: AppConfig,
     pub store: Store,
     pub cancels: Arc<Mutex<HashMap<String, CancelToken>>>,
+    pub terminals: Arc<TerminalManager>,
     pub auth_token: Option<String>,
 }
 impl AppState {
@@ -352,6 +354,133 @@ async fn ws_chat(
     })
 }
 
+#[derive(Deserialize)]
+pub struct TerminalCreateBody {
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub cols: Option<u16>,
+    #[serde(default)]
+    pub rows: Option<u16>,
+}
+#[derive(Deserialize)]
+pub struct TerminalInputBody {
+    pub data: String,
+}
+#[derive(Deserialize)]
+pub struct TerminalResizeBody {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+async fn create_terminal(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<TerminalCreateBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error":"unauthorized"}))).into_response();
+    }
+    let cwd = body.cwd.as_deref().map(std::path::Path::new);
+    match st
+        .terminals
+        .create(cwd, body.cols.unwrap_or(80), body.rows.unwrap_or(24))
+    {
+        Ok(info) => Json(json!({"terminal": info})).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+async fn list_terminals(State(st): State<AppState>) -> impl IntoResponse {
+    Json(json!({"terminals": st.terminals.list()}))
+}
+async fn kill_terminal(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error":"unauthorized"}))).into_response();
+    }
+    match st.terminals.kill(&id) {
+        Ok(d) => Json(json!({"killed": d})).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+async fn terminal_input(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<TerminalInputBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error":"unauthorized"}))).into_response();
+    }
+    match st.terminals.write_input(&id, body.data.as_bytes()) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+async fn terminal_resize(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<TerminalResizeBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error":"unauthorized"}))).into_response();
+    }
+    match st.terminals.resize(&id, body.cols, body.rows) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+async fn ws_terminal(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    ws: axum::extract::WebSocketUpgrade,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, q.token.as_deref()) {
+        return (code, Json(json!({"error":"unauthorized"}))).into_response();
+    }
+    let mgr = st.terminals.clone();
+    match mgr.subscribe(&id) {
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
+        Ok(mut rx) => ws.on_upgrade(move |mut socket| async move {
+            use futures_util::StreamExt;
+            loop {
+                tokio::select! {
+                    msg = socket.next() => {
+                        match msg {
+                            Some(Ok(axum::extract::ws::Message::Text(text))) => {
+                                if mgr.write_input(&id, text.as_bytes()).is_err() { break; }
+                            }
+                            Some(Ok(axum::extract::ws::Message::Close(_))) | None => break,
+                            Some(Ok(_)) => {}
+                            Some(Err(_)) => break,
+                        }
+                    }
+                    out = rx.recv() => {
+                        match out {
+                            Ok(bytes) => {
+                                let text = String::from_utf8_lossy(&bytes).to_string();
+                                if socket.send(axum::extract::ws::Message::Text(text)).await.is_err() { break; }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        }).into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let mut r = Router::new()
         .route("/health", get(health))
@@ -363,7 +492,12 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/sessions/:id/cancel", post(cancel_session))
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
+        .route("/api/terminals", get(list_terminals).post(create_terminal))
+        .route("/api/terminals/:id", axum::routing::delete(kill_terminal))
+        .route("/api/terminals/:id/input", post(terminal_input))
+        .route("/api/terminals/:id/resize", post(terminal_resize))
         .route("/ws/chat", get(ws_chat))
+        .route("/ws/terminals/:id", get(ws_terminal))
         .with_state(state);
     if let Some(dir) = static_dir {
         if dir.exists() {
@@ -385,10 +519,12 @@ pub async fn serve(
     let token = std::env::var("ZCODE_RUST_TOKEN")
         .ok()
         .filter(|s| !s.is_empty());
+    let workspace = config.workspace.clone();
     let state = AppState {
         config,
         store,
         cancels: Arc::new(Mutex::new(HashMap::new())),
+        terminals: Arc::new(TerminalManager::new(workspace)),
         auth_token: token,
     };
     let app = router(state, static_dir);
@@ -412,6 +548,7 @@ mod tests {
             config: cfg.clone(),
             store,
             cancels: Arc::new(Mutex::new(Default::default())),
+            terminals: Arc::new(TerminalManager::new(cfg.workspace.clone())),
             auth_token: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -453,6 +590,43 @@ mod tests {
             body.contains("Mock response") || body.contains("hello"),
             "body: {body}"
         );
+        // Terminal lifecycle over HTTP: create -> list -> input -> kill.
+        let t: Value = client
+            .post(format!("{base}/api/terminals"))
+            .json(&json!({"cols": 80, "rows": 24}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let tid = t["terminal"]["id"].as_str().unwrap().to_string();
+        assert!(!tid.is_empty());
+        let list: Value = client
+            .get(format!("{base}/api/terminals"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list["terminals"].as_array().unwrap().len(), 1);
+        let inp = client
+            .post(format!("{base}/api/terminals/{tid}/input"))
+            .json(&json!({"data": "echo http-marker\r\n"}))
+            .send()
+            .await
+            .unwrap();
+        assert!(inp.status().is_success());
+        let killed: Value = client
+            .delete(format!("{base}/api/terminals/{tid}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(killed["killed"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

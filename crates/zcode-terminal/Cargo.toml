@@ -1,0 +1,13 @@
+[package]
+name = "zcode-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+portable-pty = "0.9"
+zcode-core = { path = "../zcode-core" }

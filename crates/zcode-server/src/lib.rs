@@ -41,14 +41,42 @@ pub struct AppState {
     pub auth_token: Option<String>,
 }
 impl AppState {
+    /// Config with the active provider profile (if any) applied.
+    pub fn effective_config(&self) -> AppConfig {
+        let mut cfg = self.config.clone();
+        if let Ok(Some(active)) = self.store.get_setting("active_profile") {
+            if let Some(id) = active.as_str() {
+                if let Ok(Some(profiles)) = self.store.get_setting("provider_profiles") {
+                    if let Some(arr) = profiles.as_array() {
+                        if let Some(p) = arr
+                            .iter()
+                            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(id))
+                        {
+                            if let Some(kind) = p.get("kind").and_then(|v| v.as_str()) {
+                                cfg.provider = zcode_core::ProviderKind::parse_kind(kind);
+                            }
+                            if let Some(model) = p.get("model").and_then(|v| v.as_str()) {
+                                cfg.model = model.to_string();
+                            }
+                            if let Some(base) = p.get("base_url").and_then(|v| v.as_str()) {
+                                cfg.base_url = base.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cfg
+    }
     pub fn runtime(&self) -> AgentRuntime {
+        let effective = self.effective_config();
         let provider = build_provider(
-            self.config.provider,
-            &self.config.base_url,
-            credentials::resolve_api_key(&self.config, Some(self.credentials.as_ref())),
+            effective.provider,
+            &effective.base_url,
+            credentials::resolve_api_key(&effective, Some(self.credentials.as_ref())),
             120,
         );
-        let mut rt = AgentRuntime::new(self.config.clone(), provider, Some(self.store.clone()))
+        let mut rt = AgentRuntime::new(effective.clone(), provider, Some(self.store.clone()))
             .with_approver(self.approvals.clone())
             .with_mcp(self.mcp.clone());
         let disabled = self
@@ -221,8 +249,9 @@ async fn delete_session(State(st): State<AppState>, Path(id): Path<String>) -> i
     }
 }
 async fn get_config(State(st): State<AppState>) -> impl IntoResponse {
+    let effective = st.effective_config();
     Json(
-        json!({"config": st.config, "has_api_key": st.config.api_key().is_some(), "provider": st.runtime().provider.name()}),
+        json!({"config": effective, "has_api_key": st.config.api_key().is_some(), "provider": st.runtime().provider.name()}),
     )
 }
 async fn get_settings(State(st): State<AppState>) -> impl IntoResponse {
@@ -1305,6 +1334,106 @@ async fn plugin_audit(State(st): State<AppState>) -> impl IntoResponse {
     Json(json!({"audit": log})).into_response()
 }
 
+#[derive(Deserialize)]
+pub struct ProfileBody {
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default = "default_auth_method")]
+    pub auth_method: String,
+}
+fn default_auth_method() -> String {
+    "api_key".into()
+}
+fn load_profiles(st: &AppState) -> Vec<Value> {
+    st.store
+        .get_setting("provider_profiles")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+fn save_profiles(st: &AppState, profiles: &[Value]) {
+    let _ = st
+        .store
+        .set_setting("provider_profiles", &Value::Array(profiles.to_vec()));
+}
+async fn list_profiles(State(st): State<AppState>) -> impl IntoResponse {
+    let active = st
+        .store
+        .get_setting("active_profile")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    Json(json!({"profiles": load_profiles(&st), "active_profile": active})).into_response()
+}
+async fn create_profile(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ProfileBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if body.auth_method != "api_key" {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("auth_method '{}' is not implemented (only api_key); OAuth flows are not invented here", body.auth_method)}))).into_response();
+    }
+    let kind = zcode_core::ProviderKind::parse_kind(&body.kind);
+    let profile = json!({
+        "id": zcode_core::new_id(),
+        "name": body.name,
+        "kind": match kind { zcode_core::ProviderKind::OpenAi => "openai", zcode_core::ProviderKind::Anthropic => "anthropic", zcode_core::ProviderKind::Mock => "mock" },
+        "model": body.model.unwrap_or_default(),
+        "base_url": body.base_url.unwrap_or_default(),
+        "auth_method": "api_key",
+        "credential_user": match kind { zcode_core::ProviderKind::OpenAi => "openai", zcode_core::ProviderKind::Anthropic => "anthropic", zcode_core::ProviderKind::Mock => "mock" },
+    });
+    let mut profiles = load_profiles(&st);
+    profiles.push(profile.clone());
+    save_profiles(&st, &profiles);
+    Json(json!({"profile": profile})).into_response()
+}
+async fn delete_profile(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let mut profiles = load_profiles(&st);
+    let before = profiles.len();
+    profiles.retain(|pr| pr.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
+    save_profiles(&st, &profiles);
+    Json(json!({"deleted": profiles.len() != before})).into_response()
+}
+async fn activate_profile(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if !load_profiles(&st)
+        .iter()
+        .any(|pr| pr.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "profile not found"})),
+        )
+            .into_response();
+    }
+    let _ = st
+        .store
+        .set_setting("active_profile", &Value::String(id.clone()));
+    Json(json!({"active": id})).into_response()
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -1355,6 +1484,9 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/extensions", get(list_extensions))
         .route("/api/extensions/toggle", post(toggle_extension))
         .route("/api/extensions/skills/:name", get(get_skill_content))
+        .route("/api/profiles", get(list_profiles).post(create_profile))
+        .route("/api/profiles/:id", axum::routing::delete(delete_profile))
+        .route("/api/profiles/:id/activate", post(activate_profile))
         .route("/api/credentials", post(set_credential))
         .route(
             "/api/credentials/:provider",
@@ -1563,6 +1695,12 @@ mod tests {
     }
 
     async fn spawn_test_server(tag: &str) -> (String, std::path::PathBuf) {
+        spawn_test_server_with_token(tag, None).await
+    }
+    async fn spawn_test_server_with_token(
+        tag: &str,
+        token: Option<&str>,
+    ) -> (String, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("zcode-server-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1583,7 +1721,7 @@ mod tests {
             file_events: broadcast::channel(256).0,
             credentials: Arc::new(credentials::MemoryCredentialStore::default()),
             audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
-            auth_token: None,
+            auth_token: token.map(|s| s.to_string()),
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1818,5 +1956,113 @@ mod tests {
         assert_eq!(e2["duplicate"], true);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[tokio::test]
+    async fn profiles_activate_and_credential_never_leaks() {
+        let (base, dir) = spawn_test_server("profiles").await;
+        let client = reqwest::Client::new();
+        let prof: Value = client
+            .post(format!("{base}/api/profiles"))
+            .json(&json!({"name": "work", "kind": "openai", "model": "gpt-4o-mini"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let pid = prof["profile"]["id"].as_str().unwrap().to_string();
+        let act = client
+            .post(format!("{base}/api/profiles/{pid}/activate"))
+            .send()
+            .await
+            .unwrap();
+        assert!(act.status().is_success());
+        let cfg: Value = client
+            .get(format!("{base}/api/config"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cfg["config"]["model"], "gpt-4o-mini");
+        assert_eq!(cfg["config"]["provider"], "open_ai");
+        // oauth is explicitly not invented
+        let bad = client
+            .post(format!("{base}/api/profiles"))
+            .json(&json!({"name": "x", "kind": "openai", "auth_method": "oauth2"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status().as_u16(), 400);
+        // credential: set via memory store, status must never echo the secret
+        let secret = "sk-test-SECRETVALUE123";
+        let stored = client
+            .post(format!("{base}/api/credentials"))
+            .json(&json!({"provider": "openai", "api_key": secret}))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!stored.contains(secret), "set response leaked secret");
+        let status_body = client
+            .get(format!("{base}/api/credentials/openai"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            !status_body.contains(secret),
+            "status leaked secret: {status_body}"
+        );
+        assert!(status_body.contains("\"present\":true"));
+        let del = client
+            .delete(format!("{base}/api/credentials/openai"))
+            .send()
+            .await
+            .unwrap();
+        assert!(del.status().is_success());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn remote_execution_requires_auth_when_token_set() {
+        let (base, dir) = spawn_test_server_with_token("authed", Some("test-token-123")).await;
+        let client = reqwest::Client::new();
+        // no token -> 401 on register and execute-local
+        let unauth = client
+            .post(format!("{base}/api/remote/hosts"))
+            .json(&json!({"name": "x"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status().as_u16(), 401);
+        let unauth2 = client
+            .post(format!("{base}/api/remote/execute-local"))
+            .json(&json!({"prompt": "hi"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth2.status().as_u16(), 401);
+        // with token -> works (mock provider)
+        let ok = client
+            .post(format!("{base}/api/remote/execute-local"))
+            .bearer_auth("test-token-123")
+            .json(&json!({"prompt": "authed task"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status().as_u16(), 200);
+        let body: Value = ok.json().await.unwrap();
+        assert!(body["result"]["summary"]
+            .as_str()
+            .unwrap_or("")
+            .contains("authed task"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1220,12 +1220,32 @@ simple_tool!(BrowserFetchTool, "browser_fetch", "Fetch a public http(s) URL and 
         ctx.cancel.check()?;
         ctx.require_bash_args("browser_fetch", &args).await?;
         let url = assert_url_allowed(&arg_str(&args, "url")?, ctx.allow_private_network).await?;
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::limited(5)).build()
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
             .map_err(|e| CoreError::Tool(e.to_string()))?;
-        let resp = client.get(url.clone()).header("user-agent", "zcode-rust/0.1 browser_fetch").send().await
-            .map_err(|e| CoreError::Tool(format!("fetch failed: {e}")))?;
+        // Manual redirect following with SSRF revalidation on EVERY hop
+        // (a public URL must not bounce the fetch onto a private address).
+        let mut current = url.clone();
+        let mut resp = None;
+        for _hop in 0..=5 {
+            let r = client.get(current.clone()).header("user-agent", "zcode-rust/0.1 browser_fetch").send().await
+                .map_err(|e| CoreError::Tool(format!("fetch failed: {e}")))?;
+            if r.status().is_redirection() {
+                let loc = r.headers().get("location").and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+                match loc {
+                    Some(loc) => {
+                        let next = current.join(&loc).map_err(|e| CoreError::Tool(format!("invalid redirect Location: {e}")))?;
+                        current = assert_url_allowed(next.as_str(), ctx.allow_private_network).await?;
+                        continue;
+                    }
+                    None => { resp = Some(r); break; }
+                }
+            }
+            resp = Some(r);
+            break;
+        }
+        let resp = resp.ok_or_else(|| CoreError::Tool("too many redirects".into()))?;
         let status = resp.status().as_u16();
-        let final_url = resp.url().to_string();
+        let final_url = current.to_string();
         let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let bytes = resp.bytes().await.map_err(|e| CoreError::Tool(e.to_string()))?;
         let truncated = bytes.len() > 1_000_000;
@@ -1646,6 +1666,68 @@ mod tests {
         assert!(
             blocked.is_err(),
             "loopback fetch should be blocked: {blocked:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn browser_fetch_redirect_revalidates() {
+        use axum::response::IntoResponse;
+        async fn target() -> impl IntoResponse {
+            axum::response::Response::builder().status(200)
+                .header("content-type", "text/html")
+                .body(axum::body::Body::from("<html><head><title>Landed</title></head><body>redirect target text</body></html>"))
+                .unwrap()
+        }
+        async fn redir() -> impl IntoResponse {
+            axum::response::Response::builder()
+                .status(302)
+                .header("location", "/target")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        }
+        async fn redir_file() -> impl IntoResponse {
+            axum::response::Response::builder()
+                .status(302)
+                .header("location", "file:///etc/passwd")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        }
+        let app = axum::Router::new()
+            .route("/target", axum::routing::get(target))
+            .route("/redir", axum::routing::get(redir))
+            .route("/redir-file", axum::routing::get(redir_file));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let reg = default_registry();
+        let dir = std::env::temp_dir().join(format!("zcode-browser-redir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ctx = ToolContext::new(dir.clone());
+        ctx.permission_mode = PermissionMode::WorkspaceWrite;
+        ctx.allow_private_network = true;
+        let out = reg
+            .execute(
+                "browser_fetch",
+                json!({"url": format!("http://{addr}/redir")}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["title"], "Landed");
+        assert!(out["url"].as_str().unwrap().ends_with("/target"));
+        let blocked = reg
+            .execute(
+                "browser_fetch",
+                json!({"url": format!("http://{addr}/redir-file")}),
+                &ctx,
+            )
+            .await;
+        assert!(
+            blocked.is_err(),
+            "file:// redirect must be rejected: {blocked:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

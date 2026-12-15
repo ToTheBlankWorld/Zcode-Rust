@@ -218,6 +218,13 @@ export default function App() {
   const [expandedWorked, setExpandedWorked] = useState<Set<number>>(new Set());
   const [votes, setVotes] = useState<Set<string>>(new Set());
   const [mention, setMention] = useState<{ q: string; items: string[]; idx: number } | null>(null);
+  const [slashMenu, setSlashMenu] = useState<{ items: [string, string][]; idx: number } | null>(null);
+  const [customCommands, setCustomCommands] = useState<string[]>([]);
+  const [queue, setQueue] = useState<string[]>([]);
+  const [officeMode, setOfficeMode] = useState(() => localStorage.getItem("zcode-interface-mode") === "office");
+  const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
+  const [termOpen, setTermOpen] = useState(false);
+  const [termHeight, setTermHeight] = useState(() => Number(localStorage.getItem("zcode-term-height") ?? 240));
   const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-known-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
@@ -240,6 +247,30 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions, workspacePath]);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await api.execTool("list_dir", { path: ".zcode/commands" });
+        const entries: string[] = (r.result?.entries ?? []) as string[];
+        setCustomCommands(entries.filter((e) => e.endsWith(".md")).map((e) => e.replace(/\.md$/, "")));
+      } catch { /* no custom commands */ }
+    })();
+  }, []);
+  useEffect(() => {
+    const onIface = () => setOfficeMode(localStorage.getItem("zcode-interface-mode") === "office");
+    const onCu = () => setCuEnabled(localStorage.getItem("zcode-cu-enabled") === "1");
+    window.addEventListener("zcode-iface-mode", onIface);
+    window.addEventListener("zcode-cu-changed", onCu);
+    return () => { window.removeEventListener("zcode-iface-mode", onIface); window.removeEventListener("zcode-cu-changed", onCu); };
+  }, []);
+  useEffect(() => {
+    if (!busy && queue.length > 0) {
+      const [next, ...rest] = queue;
+      setQueue(rest);
+      void send(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
   useEffect(() => {
     if (!mention) return;
     const q = mention.q;
@@ -365,7 +396,7 @@ export default function App() {
         setModel(String(cfg.config?.model ?? "mock-1"));
         setBaseUrl(String(cfg.config?.base_url ?? ""));
         setPermissionMode(String(cfg.config?.permission_mode ?? "ask"));
-        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); } catch { /* ignore */ }
+        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); if (st0.interface_mode === "office") { setOfficeMode(true); localStorage.setItem("zcode-interface-mode", "office"); } if (st0.computer_use_enabled === true) { localStorage.setItem("zcode-cu-enabled", "1"); setCuEnabled(true); } } catch { /* ignore */ }
         setWorkspacePath(String(cfg.config?.workspace ?? ""));
         setTools((await api.tools()).tools);
         try {
@@ -446,8 +477,8 @@ export default function App() {
     } catch { pushToast("Voice input unavailable in this webview", "error"); }
   }
 
-  async function send() {
-    let text = input.trim(); if (!text || busy) return;
+  async function send(textOverride?: string) {
+    let text = (textOverride ?? input).trim(); if (!text) return;
     let displayText = text;
     if (text.startsWith("/")) {
       const [rawCmd, ...rest] = text.slice(1).split(/\s+/);
@@ -475,6 +506,12 @@ export default function App() {
         local(`Unknown command /${cmd}. Type /help for available commands.`);
         return;
       }
+    }
+    if (busy) {
+      setQueue((q) => [...q, displayText]);
+      setInput("");
+      pushToast("Queued — will run after the current turn");
+      return;
     }
     setInput(""); setBusy(true);
     let sid = activeId;
@@ -833,7 +870,7 @@ export default function App() {
           )}
           {!empty && <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>}
           <Tip label="Documentation"><a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a></Tip>
-          <Tip label="Toggle terminal"><button className={`icon-btn ${paneTab === "terminal" ? "active" : ""}`} aria-label="Toggle terminal" onClick={() => openPane("terminal")}><IconTerminal /></button></Tip>
+          <Tip label="Toggle terminal"><button className={`icon-btn ${termOpen ? "active" : ""}`} aria-label="Toggle terminal" aria-pressed={termOpen} onClick={() => setTermOpen((v) => !v)}><IconTerminal /></button></Tip>
           <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
           {!paneTab && <WindowControls />}
         </header>
@@ -875,7 +912,10 @@ export default function App() {
                 </div>
               );
             }
-            if (m.role === "tool_call") return <p key={i} className="tool-call-line"><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
+            if (m.role === "tool_call") {
+              if (officeMode) return null;
+              return <p key={i} className="tool-call-line"><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
+            }
             if (m.role === "tool_result") {
               const expanded = expandedTools.has(i);
               return (
@@ -940,6 +980,12 @@ export default function App() {
               )}
             </div>
           )}
+          {queue.length > 0 && (
+            <div className="queue-row">
+              <span>Queued {queue.length} message{queue.length === 1 ? "" : "s"} — runs after the current turn</span>
+              <button type="button" onClick={() => setQueue([])}>Clear queue</button>
+            </div>
+          )}
           <form className="composer-card" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             {empty && (
               <div className="composer-context">
@@ -955,9 +1001,27 @@ export default function App() {
               const caret = e.target.selectionStart ?? v.length;
               const m = v.slice(0, caret).match(/(?:^|\s)@([^\s@]*)$/);
               setMention(m ? { q: m[1], items: [], idx: 0 } : null);
+              const sm = v.match(/^\/([^\s]*)$/);
+              if (sm) {
+                const q = sm[1].toLowerCase();
+                const all: [string, string][] = [
+                  ...SLASH_COMMANDS.map(([c, d]) => [c.slice(1), d] as [string, string]),
+                  ...customCommands.map((c) => [c, "Custom command"] as [string, string]),
+                ];
+                const items = all.filter(([n]) => n.toLowerCase().includes(q)).slice(0, 8);
+                setSlashMenu(items.length ? { items, idx: 0 } : null);
+              } else {
+                setSlashMenu(null);
+              }
             }} rows={2}
               placeholder={messages.length ? "Ask for follow-up changes" : "Ask ZCode anything, @ to add context, / for commands or capabilities"}
               onKeyDown={(e) => {
+                if (slashMenu && slashMenu.items.length > 0) {
+                  if (e.key === "ArrowDown") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx + 1) % m.items.length } : m)); return; }
+                  if (e.key === "ArrowUp") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx - 1 + m.items.length) % m.items.length } : m)); return; }
+                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); setInput(`/${slashMenu.items[slashMenu.idx][0]} `); setSlashMenu(null); inputRef.current?.focus(); return; }
+                  if (e.key === "Escape") { setSlashMenu(null); return; }
+                }
                 if (mention && mention.items.length > 0) {
                   if (e.key === "ArrowDown") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.min(m.idx + 1, m.items.length - 1) } : m)); return; }
                   if (e.key === "ArrowUp") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.max(m.idx - 1, 0) } : m)); return; }
@@ -965,6 +1029,15 @@ export default function App() {
                 }
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
               }} />
+            {slashMenu && slashMenu.items.length > 0 && (
+              <div className="mention-menu" role="listbox" aria-label="Slash commands">
+                {slashMenu.items.map(([name, desc], ii) => (
+                  <button type="button" key={name} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setInput(`/${name} `); setSlashMenu(null); inputRef.current?.focus(); }}>
+                    <span className="mono">/{name}</span> <span className="muted mention-desc">{desc}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {mention && mention.items.length > 0 && (
               <div className="mention-menu" role="listbox" aria-label="File mentions">
                 {mention.items.map((it, ii) => (
@@ -979,7 +1052,7 @@ export default function App() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   <DropdownMenuItem onSelect={() => openPane("files")}>Add files…</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void attachScreenshot()}>Take screenshot</DropdownMenuItem>
+                  {cuEnabled && <DropdownMenuItem onSelect={() => void attachScreenshot()}>Take screenshot</DropdownMenuItem>}
                   <DropdownMenuItem onSelect={() => openPane("terminal")}>Open terminal</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1043,6 +1116,31 @@ export default function App() {
             </div>
           )}
         </div>
+        {termOpen && (
+          <div className="bottom-terminal" style={{ height: termHeight }}>
+            <div
+              className="term-resize"
+              role="separator"
+              aria-label="Resize terminal"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                const startY = e.clientY;
+                const startH = termHeight;
+                let lastH = startH;
+                const move = (ev: MouseEvent) => { lastH = Math.min(520, Math.max(140, startH + (startY - ev.clientY))); setTermHeight(lastH); };
+                const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); localStorage.setItem("zcode-term-height", String(lastH)); };
+                window.addEventListener("mousemove", move);
+                window.addEventListener("mouseup", up);
+              }}
+            />
+            <div className="term-head">
+              <IconTerminal /> <span>Terminal</span>
+              <span className="spacer" />
+              <button type="button" className="icon-btn" aria-label="Close terminal" onClick={() => setTermOpen(false)}><IconX /></button>
+            </div>
+            <div className="term-body"><TerminalPanel embedded /></div>
+          </div>
+        )}
       </main>
 
       {paneTab && (

@@ -245,7 +245,7 @@ function GeneralPage(props: Props) {
       </PageCard>
       <PageCard>
         <Row label="Interface mode" hint="Office mode focuses on summaries and results. Coding mode shows commands, output, and code changes.">
-          <select className="settings-input" value={ifaceMode} onChange={(e) => { void save({ interface_mode: e.target.value }); props.pushToast(e.target.value === "office" ? "Office mode: tool-call lines hidden" : "Coding mode: tool activity shown"); }} aria-label="Interface mode">
+          <select className="settings-input" value={ifaceMode} onChange={(e) => { void save({ interface_mode: e.target.value }); localStorage.setItem("zcode-interface-mode", e.target.value); window.dispatchEvent(new Event("zcode-iface-mode")); props.pushToast(e.target.value === "office" ? "Office mode: tool-call lines hidden" : "Coding mode: tool activity shown"); }} aria-label="Interface mode">
             <option value="coding">Coding mode</option>
             <option value="office">Office mode</option>
           </select>

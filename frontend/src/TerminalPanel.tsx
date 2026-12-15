@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
-export default function TerminalPanel() {
+export default function TerminalPanel({ embedded = false }: { embedded?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -51,7 +51,18 @@ export default function TerminalPanel() {
     setStatus("killed");
   }
 
-  useEffect(() => () => { wsRef.current?.close(); termRef.current?.dispose(); }, []);
+  useEffect(() => () => {
+    wsRef.current?.close();
+    termRef.current?.dispose();
+    if (embedded && idRef.current) {
+      void fetch(`${API_BASE}/api/terminals/${idRef.current}`, { method: "DELETE" }).catch(() => {});
+    }
+  }, [embedded]);
+  useEffect(() => { if (embedded) void start(); }, [embedded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (embedded) {
+    return <div ref={hostRef} className="term-host term-host-embedded" aria-label="Terminal" />;
+  }
 
   return (
     <section className="panel terminal-panel">

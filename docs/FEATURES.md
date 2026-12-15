@@ -30,7 +30,8 @@ Implemented and verified (tests + live runs; see `docs/PARITY_MATRIX.md`):
   project/permission/model selectors, right pane tabs, dark/light
   themes), CLI REPL + ratatui TUI + one-shot mode.
 - Installer: Windows NSIS (unsigned), upgrade-safe data handling,
-  update pipeline wired but disabled pending production signing key.
+  signed in-app updater live since rc18 (production Ed25519 keypair,
+  GitHub Releases endpoint; rc18→rc19→rc20 upgrades exercised).
 
 Partial / unsupported: see `docs/KNOWN_LIMITATIONS.md` and
 `docs/ORIGINAL_ZCODE_PARITY_AUDIT.md` (marketplace, automations,

@@ -306,13 +306,13 @@
         <caption>Measured on the release machine, 2026-12-14</caption>
         <thead><tr><th scope="col">Item</th><th scope="col">Result</th><th scope="col">Status</th></tr></thead>
         <tbody>
-          <tr><td class="k">Workspace tests</td><td>65 passed, 0 failed (unit, integration, 7 end-to-end workflows)</td><td class="ok">Pass</td></tr>
+          <tr><td class="k">Workspace tests</td><td>71 passed, 0 failed (unit, integration, 7 end-to-end workflows)</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Live model</td><td>OpenRouter · <code>meta/muse-ember-1.1:free</code> — chat, multi-turn, tool calls, bug fix, approvals, cancellation</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Dependency audit</td><td><code>cargo audit</code> clean · <code>npm audit</code> 0 vulnerabilities</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Desktop launch</td><td>Debug + release builds launched; embedded backend autostarts; clean shutdown verified</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Installer</td><td>NSIS · 5,568,634 bytes · SHA-256 below · install → launch → upgrade-preserves-data → uninstall all exercised</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Signing</td><td>Unsigned — no Authenticode certificate in this environment; pipeline is wired for the owner’s certificate</td><td>Pending owner</td></tr>
-          <tr><td class="k">Auto-update</td><td>Updater integrated and signature-verified by design, but ships disabled until a production public key + endpoint are provided</td><td>Pending owner</td></tr>
+          <tr><td class="k">Auto-update</td><td>Live since rc18 — production Ed25519 keypair, HTTPS GitHub Releases endpoint; rc18→rc19→rc20 in-place upgrades exercised (signature verified natively)</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Plugin network</td><td>Capability-gated (default-deny) with audit logging; OS-level network isolation is <em>not</em> enforced — documented residual risk</td><td>Documented</td></tr>
         </tbody>
       </table>

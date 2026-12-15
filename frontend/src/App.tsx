@@ -1180,7 +1180,24 @@ export default function App() {
                   if (e.key === "ArrowUp") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.max(m.idx - 1, 0) } : m)); return; }
                   if ((e.key === "Enter" || e.key === "Tab") && mention.items[mention.idx]) { e.preventDefault(); pickMention(mention.items[mention.idx]); return; }
                 }
-                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+                { // Composer-scope shortcuts (rebindable in Settings → Keyboard Shortcuts)
+                  const b = currentBindings();
+                  const sendCombo = b.composerSend === undefined ? "enter" : b.composerSend;
+                  const nlCombo = b.composerInsertNewline === undefined ? "shift+enter" : b.composerInsertNewline;
+                  if (sendCombo && comboMatches(e, sendCombo)) { e.preventDefault(); void send(); return; }
+                  if (nlCombo && comboMatches(e, nlCombo)) {
+                    e.preventDefault();
+                    const ta = inputRef.current;
+                    if (ta) {
+                      const s = ta.selectionStart ?? input.length;
+                      const en = ta.selectionEnd ?? s;
+                      const next = input.slice(0, s) + "\n" + input.slice(en);
+                      setInput(next);
+                      requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(s + 1, s + 1); });
+                    }
+                    return;
+                  }
+                }
               }} />
             {slashMenu && (
               <div className="mention-menu slash" role="listbox" aria-label="Commands and capabilities">

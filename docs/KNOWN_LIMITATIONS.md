@@ -24,8 +24,8 @@
   TUI falls back to the REPL when stdout is not a TTY.
 - **Desktop**: debug builds load the Vite dev URL (run
   `npm --prefix frontend run dev`); release builds embed the frontend.
-  NSIS installer is **unsigned** and there is no auto-updater (no signing
-  certificate in this environment). User data lives in
+  NSIS installer is **unsigned** (no Authenticode certificate in this
+  environment); in-app signed auto-update is live since rc18. User data lives in
   `%APPDATA%\zcode-rust` and survives uninstall/upgrade by design.
 - **Providers**: OpenAI-compatible + Anthropic + mock. Anthropic ignores
   `reasoning_effort`/`response_format`. No account/team-plan resolution.

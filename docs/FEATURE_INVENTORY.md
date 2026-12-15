@@ -20,7 +20,7 @@ Evidence for Implemented rows is in `docs/PARITY_MATRIX.md`.
 | Tool approvals (preview/risk) | Implemented | Risk classification, expiring requests, allow once/session/deny, persisted history |
 | Model providers (registry/config) | Partial | Env/file config + settings; no account/team-plan resolution |
 | Model discovery / health | Implemented | `/models` (OpenAI-compat), provider `health()` |
-| Desktop app | Partial | Tauri shell w/ embedded server (`cargo check` verified); no Electron host features, auto-update not wired |
+| Desktop app | Implemented | Tauri shell w/ embedded server; signed auto-update live since rc18 |
 | Web app | Implemented | React UI: sessions, streaming, approvals, MCP/plugins panels, terminal |
 | CLI | Partial | REPL + one-shot; no full TUI (approvals auto-deny in CLI) |
 | MCP client + config sync | Implemented | stdio JSON-RPC client; `.zcode/config.json` (`mcp.servers`) + `.agents/mcp.json` (`mcpServers`) discovery; enable/disable/remove; bridge tools `mcp__server__tool` |
@@ -34,4 +34,4 @@ Evidence for Implemented rows is in `docs/PARITY_MATRIX.md`.
 | WebSocket remote control | Partial | `/ws/chat` + `/ws/terminals/:id` + `/ws/files`; no acknowledged relay queue semantics for chat |
 | OAuth / account login / keyring | Unsupported | Env API keys only |
 | Permissions modes | Implemented | ask/read-only/workspace_write/full + approvals |
-| Auto-update | Planned | Tauri updater not wired |
+| Auto-update | Implemented | Tauri updater, Ed25519-signed, GitHub Releases endpoint; upgrades rc18→rc19→rc20 exercised |

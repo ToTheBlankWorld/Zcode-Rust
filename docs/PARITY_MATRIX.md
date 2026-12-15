@@ -34,4 +34,4 @@
 | Plugin network isolation | Unsupported | Subprocess tools have env/timeout/cwd limits; network NOT isolated |
 | Account/OAuth/keyring-login flows | Unsupported | Env/keyring-held API keys only |
 | CUA / browser screenshots / voice / bots | Unsupported | Out of scope |
-| Signed installer / auto-update | Unsupported | NSIS builds unsigned; no updater configured |
+| Signed installer / auto-update | Partial | NSIS unsigned (no Authenticode cert); signed auto-update live since rc18 (Ed25519; upgrades exercised) |

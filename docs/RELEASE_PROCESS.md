@@ -31,8 +31,9 @@ Verified in this environment: silent install (/S, exit 0) to
 backend, silent uninstall (uninstall.exe /S, exit 0) removes the program.
 User data (%APPDATA%\zcode-rust\zcode-rust.db, config) lives outside the
 install directory and survives uninstall/upgrade. The installer is
-**unsigned** (no code-signing certificate available here) and no auto-updater
-is configured — do not describe it as signed.
+**unsigned** (no code-signing certificate available here) — do not describe
+it as Authenticode-signed. (The in-app updater *is* signed and live; see
+below.)
 
 ## Signing (Authenticode) — owner action required
 
@@ -52,17 +53,21 @@ release owner provides a code-signing certificate. To sign:
 
 - Mechanism: `tauri-plugin-updater` — Ed25519 signature verification is
   enforced natively against the configured `pubkey` before any install;
-  endpoints must be HTTPS. The shipped `tauri.conf.json` has the updater
-  **disabled** (`active: false`, empty pubkey) because no production key
-  exists yet — checks report "not configured" instead of trusting anything.
-- To enable: generate a keypair (`npx @tauri-apps/cli signer generate`),
-  put the **public** key in `plugins.updater.pubkey`, set a real HTTPS
-  `endpoints` URL serving `latest.json`, store the private key only as
-  the CI secret `TAURI_SIGNING_PRIVATE_KEY` (+ password). CI (`.github/
-  workflows/release.yml`) then builds signed updater artifacts and the
-  workflow asserts checksums; `docs/RELEASE_HARDENING_STATUS.md` records
-  the local throwaway-key pipeline test (generate → sign → verify-by-plugin
-  design) performed during hardening.
+  endpoints must be HTTPS. **Live since rc18**: `tauri.conf.json` ships
+  `active: true` with the production pubkey and the GitHub Releases
+  `latest.json` endpoint; rc18→rc19→rc20 in-place upgrades have been
+  exercised end to end (check → download → verify → install → relaunch).
+- Signing builds: set `TAURI_SIGNING_PRIVATE_KEY` to the production
+  private key file, which lives **outside the repo**
+  (`%USERPROFILE%\.tauri\zcode-rust.key`, passwordless — back it up;
+  losing it breaks future signed updates and would require shipping a
+  new keypair in a release). `createUpdaterArtifacts: true` emits the
+  `.sig`; attach installer + `.sig` + `latest.json` (version = bundle
+  version, `windows-x86_64` signature + download URL, `pub_date`) to the
+  GitHub release. **Bump `version` in `tauri.conf.json` every release**
+  (e.g. `0.1.0-rc21`) or the semver comparison will never offer the
+  update. The release must be the latest (non-prerelease) so
+  `releases/latest/download/latest.json` resolves.
 - Channels: stable = `https://…/zcode/latest.json`; preview = a separate
   endpoint file/version line (owner-defined). Rollback = publish a fixed
   higher version; downgrades are rejected by the updater's version check.

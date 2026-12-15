@@ -928,8 +928,8 @@ const SHORTCUT_ROWS: { id: string; label: string; defaults: string[]; scope: str
   { id: "toggleInterfaceMode", label: "Toggle Interface Mode", defaults: ["ctrl+shift+u"], scope: "Global", rebindable: true },
   { id: "openOnboarding", label: "Open Onboarding", defaults: ["ctrl+shift+o"], scope: "Global", rebindable: true },
   { id: "toggleVoiceInput", label: "Start or Stop Voice Input", defaults: ["ctrl+shift+d"], scope: "Global", rebindable: true },
-  { id: "composerSend", label: "Send Message", defaults: ["Enter"], scope: "Composer", rebindable: false },
-  { id: "composerInsertNewline", label: "Insert Newline in Composer", defaults: ["Shift+Enter"], scope: "Composer", rebindable: false },
+  { id: "composerSend", label: "Send Message", defaults: ["Enter"], scope: "Composer", rebindable: true },
+  { id: "composerInsertNewline", label: "Insert Newline in Composer", defaults: ["Shift+Enter"], scope: "Composer", rebindable: true },
 ];
 const CAPTURE_CODE_TO_KEY: Record<string, string> = {
   BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".",

@@ -49,11 +49,11 @@ from its installed build. Classifications: **MATCHED** (works equivalently),
 | Account/OAuth/coding plans | `services/oauth`, `coding-plan-subscription` | MISSING (by design: local-first, API-key profiles) |
 | Notifications/toasts | ui store | PARTIALLY (status line + inline errors; no toast system) |
 | Keyboard shortcuts | New task Ctrl+N etc. | PARTIALLY (Ctrl+N, Esc cancel, Enter send; no command palette) |
-| Updates | desktop autoUpdater | PARTIALLY (updater wired, disabled until owner pubkey; unsigned installer) |
+| Updates | desktop autoUpdater | IMPLEMENTED (signed updater live since rc18, upgrades exercised; installer unsigned) |
 
 ## Prioritised remaining work (not done here)
 1. Markdown/diff depth (syntax highlighting, diff viewer) — PARTIALLY now.
 2. Git changes panel UI (diff/status view) using existing git tools.
 3. Marketplace/installable plugins with the existing capability gate.
 4. Remote UI (hosts list/routing controls) over existing APIs.
-5. Signed releases + production updater endpoint (owner secrets).
+5. Authenticode certificate for the installer (owner secret). Production updater keypair + endpoint already live since rc18.

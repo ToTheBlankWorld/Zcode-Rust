@@ -110,7 +110,7 @@ const CODE_TO_KEY: Record<string, string> = {
   BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".",
   Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`", Backslash: "\\",
 };
-function comboMatches(e: KeyboardEvent, combo: string): boolean {
+function comboMatches(e: { key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean }, combo: string): boolean {
   if (!combo) return false;
   const parts = combo.toLowerCase().split("+").filter(Boolean);
   const key = parts.filter((p) => !["ctrl", "shift", "alt", "meta", "cmd", "control"].includes(p)).join("+");

@@ -30,7 +30,7 @@ rediscovery on chat turns (cached tools are reused when already connected).
   over 5 s**.
 - Release CLI (`zcode-rust doctor`): **~18 ms** wall-clock.
 - Installer (final source build): `Zcode-Rust_0.1.0_x64-setup.exe`
-  5,532,224 bytes, SHA-256
-  `AB4582F9DF733D87E9D7372067C6FC738D66714D6D45B6958DF2CDCCA6A25F40`
+  5,534,297 bytes, SHA-256
+  `53EB99769B8E3F62D43F05F496206E1B107AD7B8B6EA601162B5617B722F200D`
   (unsigned; verify with `Get-FileHash`). Installed-app live re-test:
   window+backend healthy, idle working set 33.6 MB, idle CPU ~0 over 5 s.

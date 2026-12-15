@@ -1788,6 +1788,41 @@ async fn git_restore_ep(
     }
 }
 
+#[derive(Deserialize)]
+pub struct ModelsQuery {
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+}
+async fn list_models_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ModelsQuery>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let mut cfg = st.effective_config();
+    if let Some(k) = &q.kind {
+        cfg.provider = zcode_core::ProviderKind::parse_kind(k);
+    }
+    if let Some(b) = &q.base_url {
+        cfg.base_url = b.clone();
+    }
+    let provider = build_provider(
+        cfg.provider,
+        &cfg.base_url,
+        credentials::resolve_api_key(&cfg, Some(st.credentials.as_ref())),
+        20,
+    );
+    match tokio::time::timeout(std::time::Duration::from_secs(25), provider.list_models()).await {
+        Ok(Ok(models)) => Json(json!({"provider": provider.name(), "kind": format!("{:?}", cfg.provider), "models": models})).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e.to_string().chars().take(300).collect::<String>()}))).into_response(),
+        Err(_) => (StatusCode::GATEWAY_TIMEOUT, Json(json!({"error": "model listing timed out"}))).into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -1850,6 +1885,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
             get(credential_status).delete(delete_credential),
         )
         .route("/api/providers/health", get(provider_health))
+        .route("/api/models", get(list_models_ep))
         .route("/api/git/status", get(git_status_ep))
         .route("/api/git/diff", get(git_diff_ep))
         .route("/api/git/stage", post(git_stage_ep))
@@ -2563,6 +2599,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(list["checkpoints"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn models_endpoint_lists_mock_models() {
+        let (base, dir) = spawn_test_server("models").await;
+        let client = reqwest::Client::new();
+        let r: Value = client
+            .get(format!("{base}/api/models?kind=mock"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let models: Vec<&str> = r["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m.as_str())
+            .collect();
+        assert!(models.contains(&"mock-1"), "{r}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

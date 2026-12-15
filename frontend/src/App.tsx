@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ensureDesktopBackend, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
+import { api, API_BASE, ensureDesktopBackend, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
 import TerminalPanel from "./TerminalPanel";
 import McpPanel from "./McpPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
@@ -117,6 +117,8 @@ export default function App() {
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3600);
   }, []);
   const [profiles, setProfiles] = useState<any[]>([]);
+  const [liveModels, setLiveModels] = useState<string[]>([]);
+  const [modelFilter, setModelFilter] = useState("");
   const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
   const [hist, setHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
@@ -312,6 +314,19 @@ export default function App() {
     return q ? all.filter((a) => a.label.toLowerCase().includes(q) || (a.hint ?? "").toLowerCase().includes(q)) : all;
   }, [paletteQuery, sessions, profiles, theme, loadSession, histIdx]);
 
+  useEffect(() => {
+    if (!booted) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      const qs = new URLSearchParams({ kind: providerKind, base_url: baseUrl });
+      fetch(`${API_BASE}/api/models?${qs.toString()}`)
+        .then((r) => r.json())
+        .then((j) => { if (live && Array.isArray(j.models)) setLiveModels(j.models); })
+        .catch(() => {});
+    }, 600);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [booted, providerKind, baseUrl]);
+
   const grouped = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     const list = sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q));
@@ -454,10 +469,25 @@ export default function App() {
                     <IconChevronDown />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-[220px]">
-                  {[...new Set([model, ...profiles.map((pr: any) => pr.model).filter(Boolean)])].map((m: string) => (
-                    <DropdownMenuItem key={m} checked={model === m} onSelect={() => setModel(m)}>{m}</DropdownMenuItem>
-                  ))}
+                <DropdownMenuContent align="end" className="min-w-[260px]">
+                  <div className="px-1 pb-1">
+                    <input
+                      className="model-search"
+                      value={modelFilter}
+                      onChange={(e) => setModelFilter(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder={`Search ${liveModels.length || ""} models…`}
+                      aria-label="Filter models"
+                    />
+                  </div>
+                  <div className="model-menu-items">
+                    {[...new Set([model, ...profiles.map((pr: any) => pr.model).filter(Boolean), ...liveModels])]
+                      .filter((m: string) => !modelFilter || m.toLowerCase().includes(modelFilter.toLowerCase()))
+                      .slice(0, 120)
+                      .map((m: string) => (
+                        <DropdownMenuItem key={m} checked={model === m} onSelect={() => setModel(m)}>{m}</DropdownMenuItem>
+                      ))}
+                  </div>
                   <DropdownMenuItem onSelect={() => setPaneTab("settings")}>Manage in Settings…</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

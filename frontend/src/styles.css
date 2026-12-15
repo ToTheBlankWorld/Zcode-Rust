@@ -228,3 +228,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .git-checkpoints { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
 :root[data-theme="light"] .diff-add { color: #116329; }
 :root[data-theme="light"] .diff-del { color: #b62324; }
+
+.model-search { width: 100%; background: var(--input); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: 13px; }
+.model-search:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.model-menu-items { max-height: 248px; overflow-y: auto; }

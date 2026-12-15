@@ -26,7 +26,13 @@ jobs:
         run: npm --prefix frontend ci
       - name: Build unsigned NSIS installer (artifact only)
         working-directory: apps/desktop/src-tauri
-        run: npx --yes @tauri-apps/cli@^2 build --bundles nsis
+        shell: pwsh
+        run: |
+          # CI has no updater private key: override createUpdaterArtifacts off
+          # so the build does not fail at the signing step (the installer
+          # itself builds fine unsigned; official releases sign locally).
+          @{ bundle = @{ createUpdaterArtifacts = $false } } | ConvertTo-Json -Depth 6 | Set-Content tauri-ci-override.json
+          npx --yes @tauri-apps/cli@^2 build --bundles nsis --config tauri-ci-override.json
       - name: Checksums
         shell: pwsh
         run: |

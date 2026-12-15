@@ -25,7 +25,7 @@ const NAV: { section: string; items: { id: SettingsPage; label: string; icon: Re
       { id: "appearance", label: "Appearance", icon: <IconSun />, blurb: "" },
       { id: "models", label: "Model settings", icon: <IconBox />, blurb: "Manage custom model providers. Once configured, they can be selected during chat." },
       { id: "browser", label: "Browser Use", icon: <IconGlobe />, blurb: "Fetch web pages with the SSRF-guarded browser_fetch tool" },
-      { id: "computer", label: "Computer Use", icon: <IconMonitor />, blurb: "Desktop control (CUA) availability in this build" },
+      { id: "computer", label: "Computer Use", icon: <IconMonitor />, blurb: "Desktop control: screenshot, mouse, and keyboard — approval-gated" },
       { id: "remote", label: "Remote devices", icon: <IconDevice />, blurb: "Paired hosts for cross-host execution" },
       { id: "shortcuts", label: "Keyboard Shortcuts", icon: <IconKeyboard />, blurb: "Shortcuts implemented in this build" },
     ],
@@ -626,6 +626,7 @@ function BrowserPage(props: Props) {
 function ComputerPage(props: Props) {
   const [shot, setShot] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
+  const [actMsg, setActMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [tx, setTx] = useState("400");
   const [ty, setTy] = useState("300");
@@ -645,18 +646,18 @@ function ComputerPage(props: Props) {
     setBusy(false);
   }
   async function act(args: any, label: string) {
-    setBusy(true); setMsg("");
+    setBusy(true); setActMsg("");
     try {
       const cfg = ((await api.config()).config ?? {}) as Record<string, any>;
       const mode = String(cfg.permission_mode ?? "");
       if (mode !== "full") {
-        setMsg(`${label} needs Full access mode: desktop input is approval-gated per action during chat turns, and direct tests require Full mode. Switch in the composer permission menu (or General settings), then retry.`);
+        setActMsg(`${label} needs Full access mode: desktop input is approval-gated per action during chat turns, and direct tests require Full mode. Switch in the composer permission menu (or General settings), then retry.`);
         setBusy(false);
         return;
       }
       const v = await runTool(args);
-      setMsg(`${label}: ${JSON.stringify(v)}`);
-    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+      setActMsg(`${label}: ${JSON.stringify(v)}`);
+    } catch (e: any) { setActMsg(String(e?.message ?? e)); }
     setBusy(false);
   }
   const num = (s: string) => Math.max(0, Math.round(Number(s) || 0));
@@ -696,7 +697,7 @@ function ComputerPage(props: Props) {
         <Field label="Key (enter, tab, esc, f5, ctrl+l, …)">
           <span className="cu-inline"><input className="settings-input" value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="enter" /><Button variant="outline" disabled={busy || !keyName.trim()} onClick={() => void act({ op: "key", text: keyName.trim() }, "Key")}>Press</Button></span>
         </Field>
-        {msg && <p className="muted wrap-any">{msg}</p>}
+        {actMsg && <p className="muted wrap-any">{actMsg}</p>}
       </PageCard>
     </>
   );

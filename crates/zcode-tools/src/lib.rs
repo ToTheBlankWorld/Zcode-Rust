@@ -1467,7 +1467,7 @@ simple_tool!(ComputerUseTool, "computer_use", "Desktop control (Windows): op scr
                     if let Some(parent) = abs.parent() {
                         std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
                     }
-                    envs.push(("ZCU_OUT", abs.display().to_string()));
+                    envs.push(("ZCU_OUT", plain_path(&abs).display().to_string()));
                     shot_path = Some(abs);
                 }
                 "move" | "click" => {

@@ -109,6 +109,38 @@ impl AppState {
             &self.config.data_dir,
             &disabled,
         );
+        // Settings → Hooks: user-defined hooks stored in the `user_hooks`
+        // setting run alongside plugin hooks (plugin label "settings").
+        if let Ok(Some(v)) = self.store.get_setting("user_hooks") {
+            if let Some(arr) = v.as_array() {
+                for item in arr {
+                    let event = item
+                        .get("event")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let command: Vec<String> = item
+                        .get("command")
+                        .and_then(|x| x.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if zcode_extensions::KNOWN_HOOK_EVENTS.contains(&event.as_str())
+                        && !command.is_empty()
+                    {
+                        rt.hooks.push(zcode_agent::HookSpec {
+                            plugin: "settings".into(),
+                            event,
+                            command,
+                            dir: effective.workspace.clone(),
+                        });
+                    }
+                }
+            }
+        }
         // Settings → Behavior and tools / Personalization, applied per turn.
         if let Ok(Some(v)) = self.store.get_setting("disabled_tools") {
             if let Some(arr) = v.as_array() {
@@ -2366,6 +2398,83 @@ async fn install_plugin(
 }
 
 #[derive(Deserialize)]
+pub struct SkillInstallBody {
+    pub source: String,
+}
+/// Install a skill from a local folder (must contain SKILL.md) into
+/// `<workspace>/.zcode/skills/<name>`. Name comes from SKILL.md frontmatter
+/// (`name:`) or the folder name.
+async fn install_skill(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SkillInstallBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let src_raw = std::path::PathBuf::from(&body.source);
+    let src_joined = if src_raw.is_absolute() {
+        src_raw
+    } else {
+        ws.join(src_raw)
+    };
+    let src = match std::fs::canonicalize(&src_joined) {
+        Ok(p) if p.is_dir() => p,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": format!("source folder not found: {}", body.source)})),
+            )
+                .into_response()
+        }
+    };
+    let skill_md = src.join("SKILL.md");
+    let text = match std::fs::read_to_string(&skill_md) {
+        Ok(t) => t,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "source folder must contain SKILL.md"})),
+            )
+                .into_response()
+        }
+    };
+    let from_frontmatter = text.lines().find_map(|l| {
+        let t = l.trim();
+        t.strip_prefix("name:")
+            .map(|v| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+    });
+    let name = from_frontmatter
+        .filter(|s| !s.is_empty())
+        .or_else(|| src.file_name().map(|s| s.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    if !valid_plugin_name(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("invalid skill name '{name}'")})),
+        )
+            .into_response();
+    }
+    let dest = ws.join(".zcode").join("skills").join(&name);
+    if dest.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!("skill '{name}' is already installed at {}; remove it first", dest.display())})),
+        )
+            .into_response();
+    }
+    let (mut count, mut bytes) = (0u32, 0u64);
+    match copy_plugin_dir(&src, &dest, &mut count, &mut bytes) {
+        Ok(()) => {
+            Json(json!({"installed": name, "path": dest.display().to_string(), "entries": count}))
+                .into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct SessionImportBody {
     pub sessions: Value,
 }
@@ -2494,6 +2603,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/files/raw", get(get_raw_file))
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
         .route("/api/extensions/install", post(install_plugin))
+        .route("/api/extensions/install-skill", post(install_skill))
         .route("/api/sessions/import", post(import_sessions))
         .route(
             "/api/mcp/servers",
@@ -3410,6 +3520,40 @@ mod tests {
             .unwrap()
             .iter()
             .any(|s| s["title"] == "Imported one"));
+        // skill install from a local folder
+        let skilldir = dir.join("incoming-skills").join("reviewer");
+        std::fs::create_dir_all(&skilldir).unwrap();
+        std::fs::write(
+            skilldir.join("SKILL.md"),
+            "---\nname: reviewer\ndescription: Reviews code\n---\n# Reviewer\nBe thorough.\n",
+        )
+        .unwrap();
+        let sok = client
+            .post(format!("{base}/api/extensions/install-skill"))
+            .json(&json!({"source": "incoming-skills/reviewer"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            sok.status().as_u16(),
+            200,
+            "{:?}",
+            sok.text().await.unwrap_or_default()
+        );
+        assert!(dir.join(".zcode/skills/reviewer/SKILL.md").exists());
+        let skext: Value = client
+            .get(format!("{base}/api/extensions"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(skext["extensions"]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "reviewer"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

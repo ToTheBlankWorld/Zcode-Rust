@@ -12,3 +12,8 @@ frontend/dist/
 .livetest-*.json
 .livetest-*.txt
 __pycache__/
+.shots-data*/
+.ui-data/
+.perf-data/
+.cred-transfer-data/
+.upgrade-data/

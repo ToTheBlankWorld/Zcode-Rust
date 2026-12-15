@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
   <img src="https://img.shields.io/badge/Rust-stable-orange" alt="Rust" />
   <img src="https://img.shields.io/badge/Tauri-2-FFC131" alt="Tauri 2" />
-  <img src="https://img.shields.io/badge/Version-0.1.0--rc8-red" alt="Version 0.1.0-rc5" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--rc9-red" alt="Version 0.1.0-rc5" />
 </p>
 
 <p align="center">

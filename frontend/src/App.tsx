@@ -635,20 +635,24 @@ export default function App() {
     const list = sessions.filter((s) => (!s.archived && (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q))
       && (timeFilter === "all" || (timeFilter === "today" ? now - s.updated_at < 86_400_000 : now - s.updated_at < 7 * 86_400_000))));
     const map = new Map<string, SessionSummary[]>();
+    const displayByLower = new Map<string, string>();
     for (const s of list) {
-      const key = cleanPath(s.workspace) || "—";
+      const cleaned = cleanPath(s.workspace) || "—";
+      const lower = cleaned.toLowerCase();
+      if (!displayByLower.has(lower)) displayByLower.set(lower, cleaned);
+      const key = displayByLower.get(lower)!;
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(s);
     }
     return [...map.entries()];
   }, [sessions, searchQ, timeFilter]);
   const projectRows = useMemo(() => {
-    const byWs = new Map<string, SessionSummary[]>();
-    grouped.forEach(([ws, list]) => byWs.set(ws, list));
+    const byLower = new Map<string, SessionSummary[]>();
+    grouped.forEach(([ws, list]) => byLower.set(ws.toLowerCase(), list));
     const ordered: string[] = [];
     for (const [ws] of grouped) ordered.push(ws);
-    if (!searchQ) for (const ws of knownWorkspaces) if (!byWs.has(ws)) ordered.push(ws);
-    return ordered.map((ws) => [ws, byWs.get(ws) ?? []] as const);
+    if (!searchQ) for (const ws of knownWorkspaces) if (!byLower.has(ws.toLowerCase())) ordered.push(ws);
+    return ordered.map((ws) => [ws, byLower.get(ws.toLowerCase()) ?? []] as const);
   }, [grouped, knownWorkspaces, searchQ]);
   const allProjectsCollapsed = projectRows.length > 0 && projectRows.every(([ws]) => collapsedProjects.has(ws));
   function toggleProject(ws: string) {

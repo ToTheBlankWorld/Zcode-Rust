@@ -10,7 +10,7 @@ import GitPanel from "./GitPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconShare, IconHelp,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -328,6 +328,19 @@ export default function App() {
     return () => { live = false; window.clearTimeout(timer); };
   }, [booted, providerKind, baseUrl]);
 
+  function exportSession() {
+    const title = sessions.find((s) => s.id === activeId)?.title ?? "conversation";
+    const md = [`# ${title}`, "", ...messages.map((m) => `## ${m.role}${m.toolName ? ` · ${m.toolName}` : ""}\n\n${m.content}`)].join("\n");
+    const blob = new Blob([md], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "zcode-conversation.md";
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast("Conversation exported as Markdown");
+  }
+
   const grouped = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     const list = sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q));
@@ -406,6 +419,27 @@ export default function App() {
       </aside>
 
       <main className={`main ${empty ? "is-empty" : ""}`}>
+        <header className="app-header">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="ws-trigger" aria-label="Workspace">
+                <IconFolder /> <span className="ws-trigger-text">{baseName(workspacePath) || "Workspace"}</span> <IconChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {workspaces.map((w) => (
+                <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{w}</DropdownMenuItem>
+              ))}
+              <DropdownMenuItem onSelect={() => void changeWorkspace("__custom__")}>Custom path…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span className="header-sep" aria-hidden />
+          <span className="header-title">{sessions.find((s) => s.id === activeId)?.title ?? "New task"}</span>
+          <span className="spacer" />
+          <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>
+          <Tip label="Documentation"><a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a></Tip>
+          <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
+        </header>
         <div className="messages">
           {empty && (
             <div className="empty-hero">
@@ -437,21 +471,15 @@ export default function App() {
 
         <div className="composer-wrap">
           <form className="composer-card" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-            <div className="composer-top">
-              <select className="workspace-select" value={workspacePath} onChange={(e) => void changeWorkspace(e.target.value)} aria-label="Workspace">
-                {workspaces.map((w) => <option key={w} value={w}>{baseName(w)}</option>)}
-                <option value="__custom__">Custom path…</option>
-              </select>
-            </div>
             <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} rows={2}
-              placeholder="Ask Zcode-Rust to build, fix, or explain…"
+              placeholder={messages.length ? "Ask for follow-up changes" : "Ask Zcode-Rust to build, fix, or explain…"}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
             <div className="composer-row">
               <button type="button" className="icon-btn" title="Browse files" onClick={() => openPane("files")}><IconPlus /></button>
               <Tip label="Plan mode — read-only investigation, no edits"><Button variant={planMode ? "primary" : "ghost"} size="sm" className="plan-toggle" aria-pressed={planMode} onClick={() => { setPlanMode((v) => !v); pushToast(planMode ? "Plan mode off" : "Plan mode on — read-only, plan only"); }}><IconPlan /> Plan</Button></Tip>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className="perm-trigger" aria-label="Permission mode">
+                  <Button variant="ghost" size="sm" className="perm-trigger" data-mode={permissionMode} aria-label="Permission mode">
                     {permissionMode === "ask" ? "Ask before changes" : permissionMode === "read_only" ? "Read-only" : permissionMode === "workspace_write" ? "Auto-approve edits" : "Full access"}
                     <IconChevronDown />
                   </Button>

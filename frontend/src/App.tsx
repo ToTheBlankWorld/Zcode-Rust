@@ -209,7 +209,20 @@ export default function App() {
     try {
       const { session } = await api.getSession(id);
       setWorkspacePath(session.workspace);
-      setMessages(session.messages.filter((m: any) => m.role !== "system").map((m: any) => ({ role: m.role, content: m.content, toolName: m.name })));
+      // Expand persisted tool_calls/tool messages into compact activity rows.
+      const expanded: UiMsg[] = [];
+      for (const m of session.messages as any[]) {
+        if (m.role === "system") continue;
+        if (m.role === "assistant" && Array.isArray(m.tool_calls)) {
+          for (const tc of m.tool_calls) expanded.push({ role: "tool_call", content: JSON.stringify(tc.arguments ?? {}), toolName: tc.name, toolId: tc.id });
+          if (m.content) expanded.push({ role: "assistant", content: m.content });
+        } else if (m.role === "tool") {
+          expanded.push({ role: "tool_result", content: m.content, toolName: m.name, toolId: m.tool_call_id, success: !String(m.content).startsWith("Error:") });
+        } else {
+          expanded.push({ role: m.role, content: m.content, toolName: m.name });
+        }
+      }
+      setMessages(expanded);
     } catch { setMessages([]); }
   }, [histIdx]);
 

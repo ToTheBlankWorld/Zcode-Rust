@@ -666,3 +666,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 :root[data-theme="light"] .tok-com { color: #6a737d; }
 :root[data-theme="light"] .tok-fn { color: #8250df; }
 .diff-ln { display: inline-block; width: 3.2em; margin-right: 4px; text-align: right; color: var(--faint); user-select: none; }
+
+/* measured offsets round 2 + file rows plain + subtle focus rings */
+.task-head { font-size: 14px; padding-left: 4px; }
+.nav { padding-top: 8px; }
+.task-section-toggle { flex: 1; }
+.composer-card textarea { padding: 0 2px; }
+.pane-body .file-row { background: transparent; border: 0; border-radius: 7px; box-shadow: none; }
+.pane-body .file-row:hover { background: var(--surface-hover); filter: none; }
+button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, transparent); }

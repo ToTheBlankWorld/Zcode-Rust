@@ -224,7 +224,12 @@ export default function App() {
 
   useEffect(() => {
     const all = [workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean).map(cleanPath);
-    const merged = [...new Set([...all, ...knownWorkspaces])];
+    const byLower = new Map<string, string>();
+    for (const w of [...all, ...knownWorkspaces]) {
+      const key = w.toLowerCase();
+      if (!byLower.has(key)) byLower.set(key, w);
+    }
+    const merged = [...byLower.values()];
     if (JSON.stringify(merged) !== JSON.stringify(knownWorkspaces)) {
       setKnownWorkspaces(merged);
       try { localStorage.setItem("zcode-known-workspaces", JSON.stringify(merged)); } catch { /* ignore */ }

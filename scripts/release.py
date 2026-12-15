@@ -143,7 +143,7 @@ def patch_docs(docs: dict, old_ver: str, new_ver: str, old_size: str, old_hash: 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", required=True, help="new bundle version, e.g. 0.1.0-rc24")
+    ap.add_argument("--version", required=False, default=None, help="new bundle version, e.g. 0.1.0-rc24")
     ap.add_argument("--bullet", action="append", default=[], help="release-notes bullet (repeatable)")
     ap.add_argument("--key", default=None, help="path to updater private key (default: env ZCODE_SIGNING_KEY or %USERPROFILE%\\.tauri\\zcode-rust.key)")
     ap.add_argument("--skip-build", action="store_true", help="reuse existing bundle artifacts (must match --version)")
@@ -155,6 +155,8 @@ def main() -> int:
 
     if args.smoke_installer:
         return smoke_installer(pathlib.Path(args.smoke_installer))
+    if not args.version:
+        ap.error("--version is required (unless --smoke-installer is given)")
 
     new_ver = args.version
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", new_ver):

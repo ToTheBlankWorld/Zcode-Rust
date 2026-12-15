@@ -6,7 +6,7 @@ from this session's executions — re-measure before quoting elsewhere.
 
 - Test suite: full `cargo test --workspace --all-features` — 72 tests pass
   on this machine. PTY/watcher tests are the slowest individual cases.
-- CLI startup: release `zcode-rust doctor` — 15 ms wall-clock (median of
+- CLI startup: release `zcode-rust doctor` — 14 ms wall-clock (median of
   5 direct binary runs, this session).
 - Server startup: `zcode-rust serve` binds within ~1s of launch (debug);
   `/health` then answers immediately.
@@ -21,13 +21,13 @@ in the agent loop (full history each turn), single-Mutex SQLite access
 (serializes concurrent subagent persistence), and per-request MCP tool
 rediscovery on chat turns (cached tools are reused when already connected).
 
-## Release measurements (2026-12-15, this machine, Windows, rc21 portable)
+## Release measurements (2026-12-15, this machine, Windows, rc28 portable)
 
 - Release desktop: embedded backend `/health` OK **0.53 s** after launch
-  (polled every 150 ms); idle working set **34.0 MB**, idle CPU delta
-  **0.000 s over 5 s**. Frontend main chunk is 398 KB since rc20
-  (Terminal/xterm and Settings are lazy-loaded).
-- Release CLI (`zcode-rust doctor`): **15 ms** wall-clock (median of 5).
+  (polled every 150 ms); idle working set **34.2 MB**, idle CPU delta
+  **0.000 s over 5 s**. Frontend main chunk is 382 KB since rc24
+  (Terminal/xterm, Settings, and side-pane panels are lazy-loaded).
+- Release CLI (`zcode-rust doctor`): **14 ms** wall-clock (median of 5).
 - Installer (final source build): `Zcode-Rust_0.1.0-rc28_x64-setup.exe`
   5,595,396 bytes, SHA-256
   `13FF73D63F0FB450EC0D6A083D3D97267E0BC3B508DC4D2C9F81EA2309E996AE`

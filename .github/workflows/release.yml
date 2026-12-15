@@ -1,67 +1,43 @@
-name: Release
-# Builds the Windows NSIS installer on version tags (and manually).
-# Signing is conditional: set these repository secrets for a signed build —
-#   TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PASSWORD (updater Ed25519 key)
-#   TAURI_UPDATER_PUBKEY (matching public key, injected into tauri.conf at build time)
-#   WINDOWS_CERTIFICATE / WINDOWS_CERTIFICATE_PASSWORD (Authenticode .pfx, base64)
-# Without them the artifacts are produced UNSIGNED and labeled as such.
-on:
-  push:
-    tags: ["v*"]
+name: Release (manual build check)
+# Manual-only: builds the Windows NSIS installer and uploads it as a
+# workflow artifact for inspection. Official signed releases are cut
+# locally with scripts/release.py (the production updater signing key
+# never leaves the release machine); this workflow never creates a
+# GitHub Release and must not be wired to tag pushes.
+"on":
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  release-windows:
+  build-windows:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "20", cache: npm, cache-dependency-path: frontend/package-lock.json }
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm --prefix frontend ci || npm --prefix frontend install
-      - name: Prepare build config (updater artifacts only when signing key present)
-        shell: pwsh
-        env:
-          TAURI_KEY_PRESENT: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-        run: |
-          if ($env:TAURI_KEY_PRESENT -eq 'true') {
-            @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ active = $true; pubkey = $env:TAURI_UPDATER_PUBKEY; endpoints = @("https://updates.example.invalid/zcode/latest.json") } } } | ConvertTo-Json -Depth 6 | Set-Content tauri-override.json
-          } else {
-            @{ bundle = @{ createUpdaterArtifacts = $false } } | ConvertTo-Json -Depth 6 | Set-Content tauri-override.json
-          }
-          Get-Content tauri-override.json
-      - name: Build Tauri app + NSIS installer
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Build unsigned NSIS installer (artifact only)
         working-directory: apps/desktop/src-tauri
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx --yes @tauri-apps/cli@^2 build --bundles nsis --config ../../../tauri-override.json
-      - name: Authenticode sign (only when certificate secret is configured)
-        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          $certPath = "$env:RUNNER_TEMP\codesign.pfx"
-          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -First 1 -ExpandProperty FullName
-          Get-ChildItem -Recurse apps/desktop/src-tauri/target/release/bundle -Include *.exe | ForEach-Object {
-            & $signtool sign /fd SHA256 /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $_.FullName
-            & $signtool verify /pa $_.FullName
-          }
-          Remove-Item $certPath -Force
+        run: npx --yes @tauri-apps/cli@^2 build --bundles nsis
       - name: Checksums
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse apps/desktop/src-tauri/target/release/bundle -Include *.exe,*.sig | ForEach-Object {
+          Get-ChildItem -Recurse apps/desktop/src-tauri/target/release/bundle -Include *.exe | ForEach-Object {
             $h = Get-FileHash $_.FullName -Algorithm SHA256
             "$($h.Hash)  $($_.Name)"
           } | Set-Content SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: zcode-rust-windows-${{ github.ref_name }}
+          name: zcode-rust-windows-manual
           path: |
             apps/desktop/src-tauri/target/release/bundle/**/*
             SHA256SUMS.txt

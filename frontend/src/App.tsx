@@ -265,6 +265,7 @@ export default function App() {
       if (comboMatches(e, bindings.palette ?? "ctrl+k") || (e.ctrlKey && e.key.toLowerCase() === "p")) { e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0); }
       else if (comboMatches(e, bindings.newTask ?? "ctrl+n")) { e.preventDefault(); void newSession(); }
       else if (comboMatches(e, bindings.settings ?? "ctrl+,")) { e.preventDefault(); setSettingsPage("general"); setSettingsOpen(true); }
+      if (e.ctrlKey && e.key === "`") { e.preventDefault(); setTermOpen((v) => !v); }
       if (e.key === "Escape" && abortRef.current) { void cancel(); }
     };
     window.addEventListener("keydown", onKey);

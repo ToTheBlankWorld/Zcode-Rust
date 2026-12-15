@@ -932,6 +932,7 @@ function ShortcutsPage(props: Props) {
   ];
   const staticRows: [string, string][] = [
     ["Ctrl+P", "Command palette (alias)"],
+    ["Ctrl+`", "Toggle bottom terminal"],
     ["Enter", "Send message"],
     ["Shift+Enter", "New line in composer"],
     ["Esc", "Cancel running turn"],

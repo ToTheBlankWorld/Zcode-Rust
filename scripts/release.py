@@ -166,6 +166,15 @@ def main() -> int:
     old_ver = conf["version"]
     if old_ver == new_ver:
         sys.exit(f"bundle version is already {new_ver}; bump first or pass a new version")
+
+    def ver_key(v: str):
+        m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?", v)
+        if not m:
+            sys.exit(f"unparsable version: {v}")
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)) if m.group(4) else 10**9)
+
+    if ver_key(new_ver) <= ver_key(old_ver):
+        sys.exit(f"new version {new_ver} must be greater than current {old_ver} (updater semver chain)")
     print(f"version: {old_ver} -> {new_ver}")
 
     key = pathlib.Path(args.key or os.environ.get("ZCODE_SIGNING_KEY") or (pathlib.Path.home() / ".tauri" / "zcode-rust.key"))

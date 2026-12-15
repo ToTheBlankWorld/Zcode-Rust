@@ -313,7 +313,21 @@ export default function App() {
     window.addEventListener("zcode-removed-workspaces", onRemoved);
     window.addEventListener("zcode-iface-mode", onIface);
     window.addEventListener("zcode-cu-changed", onCu);
-    return () => { window.removeEventListener("zcode-removed-workspaces", onRemoved); window.removeEventListener("zcode-iface-mode", onIface); window.removeEventListener("zcode-cu-changed", onCu); };
+    const onAttachPath = (ev: Event) => {
+      const path = String((ev as CustomEvent).detail?.path ?? "");
+      if (!path) return;
+      const el = inputRef.current;
+      const caret = el?.selectionStart ?? null;
+      setInput((cur) => {
+        if (caret === null) return `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${path} `;
+        return `${cur.slice(0, caret)}@${path} ${cur.slice(caret)}`;
+      });
+      setMention(null); setSlashMenu(null);
+      pushToast(`Attached @${path}`);
+      window.setTimeout(() => inputRef.current?.focus(), 0);
+    };
+    window.addEventListener("zcode-attach-path", onAttachPath);
+    return () => { window.removeEventListener("zcode-removed-workspaces", onRemoved); window.removeEventListener("zcode-iface-mode", onIface); window.removeEventListener("zcode-cu-changed", onCu); window.removeEventListener("zcode-attach-path", onAttachPath); };
   }, []);
   const findMatches = useMemo(() => {
     const q = findQ.trim().toLowerCase();

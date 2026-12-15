@@ -65,6 +65,7 @@ export default function FileExplorer() {
         <div className="file-preview">
           <div className="file-preview-head">
             <span>{preview.path}</span>
+            <button onClick={() => { window.dispatchEvent(new CustomEvent("zcode-attach-path", { detail: { path: preview.path } })); }}>Attach to composer</button>
             <button onClick={() => setPreview(null)}>close</button>
           </div>
           {preview.html ? (

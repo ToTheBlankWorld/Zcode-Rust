@@ -160,6 +160,16 @@ impl AppState {
                 );
             }
         }
+        if let Ok(Some(v)) = self.store.get_setting("thought_level") {
+            let line = match v.as_str().unwrap_or("") {
+                "low" => Some("Thought level: low. Be concise and direct."),
+                "high" => Some("Thought level: high. Reason thoroughly, explore alternatives, and verify before answering."),
+                _ => None,
+            };
+            if let Some(line) = line {
+                rt.workspace_instructions = format!("{}\n\n{}", rt.workspace_instructions, line);
+            }
+        }
         // Settings → Computer Use: disabled unless explicitly enabled
         // (matches the original default-off behavior).
         let cu_enabled = matches!(
@@ -2154,6 +2164,31 @@ async fn automation_scheduler(st: AppState) {
             continue;
         }
         let now = zcode_core::now_ms();
+        // Auto-archive (Settings → Archive management): archive sessions
+        // whose last update is older than the retention window.
+        let auto_archive = matches!(
+            st.store.get_setting("archive_auto"),
+            Ok(Some(ref v)) if v.as_bool() == Some(true)
+        );
+        if auto_archive {
+            let retention_days = st
+                .store
+                .get_setting("archive_retention_days")
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_i64())
+                .unwrap_or(30)
+                .clamp(1, 3650);
+            let cutoff = now - retention_days * 86_400_000;
+            if let Ok(sessions) = st.store.list_sessions(500) {
+                for mut sess in sessions {
+                    if !sess.archived && sess.updated_at < cutoff {
+                        sess.archived = true;
+                        let _ = st.store.save_session(&sess);
+                    }
+                }
+            }
+        }
         for idx in due_automation_indexes(&items, now) {
             let (name, prompt) = {
                 let items_now: Vec<Value> = match st.store.get_setting("automations") {

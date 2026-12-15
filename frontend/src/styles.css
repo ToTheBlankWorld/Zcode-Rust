@@ -462,7 +462,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .mono { font-family: ui-monospace, Consolas, monospace; }
 
 .worked-wrap { align-self: stretch; animation: msg-in .25s ease both; }
-.worked-wrap .worked-line { margin: 4px 0 0; background: transparent; border-top: 0; border-right: 0; border-bottom: 0; cursor: pointer; font: inherit; text-align: left; padding-top: 0; padding-bottom: 0; }
+.worked-wrap .worked-line { margin: 4px 0 0; background: transparent; border-top: 0; border-right: 0; border-bottom: 0; border-left: 0; cursor: pointer; font: inherit; text-align: left; padding-top: 0; padding-bottom: 0; padding-left: 0; }
+.worked-wrap .worked-line::before { display: none; }
 .worked-wrap .worked-line:hover { color: var(--dim); }
 .worked-detail { margin: 4px 0 0 14px; font-size: 12px; color: var(--faint); border-left: 1px dashed var(--border); padding-left: 14px; animation: msg-in .18s ease both; }
 
@@ -787,3 +788,15 @@ button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, trans
 .removed-toggle svg { width: 14px; height: 14px; color: var(--dim); }
 .wt-empty { text-align: left; align-items: flex-start; padding: 18px 20px; }
 .ext-row-text small.wrap-ok { white-space: normal; }
+
+/* onboarding tour */
+.tour-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 90; animation: msg-in .18s ease both; }
+.tour-card { width: min(480px, calc(100vw - 48px)); background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px 28px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+.tour-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-hover); display: grid; place-items: center; color: var(--accent); margin-bottom: 14px; }
+.tour-icon svg { width: 20px; height: 20px; }
+.tour-card h2 { margin: 0 0 8px; font-size: 18px; }
+.tour-card p { margin: 0; color: var(--dim); font-size: 13.5px; line-height: 1.6; min-height: 88px; }
+.tour-dots { display: flex; gap: 6px; justify-content: center; margin: 16px 0 4px; }
+.tour-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); opacity: .45; transition: opacity .15s ease, transform .15s ease; }
+.tour-dot.on { opacity: 1; transform: scale(1.25); background: var(--accent); }
+.tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }

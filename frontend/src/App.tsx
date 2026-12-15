@@ -9,6 +9,7 @@ import FileExplorer from "./FileExplorer";
 import GitPanel from "./GitPanel";
 import BrowserPanel from "./BrowserPanel";
 import AutomationsPanel from "./AutomationsPanel";
+import OnboardingTour from "./OnboardingTour";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey, IconDevice,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
@@ -201,6 +202,7 @@ export default function App() {
   const [booted, setBooted] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("zcode-sidebar") === "collapsed");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIdx, setPaletteIdx] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -366,7 +368,7 @@ export default function App() {
       } else if (hit("toggleInterfaceMode", "ctrl+shift+u")) {
         e.preventDefault(); toggleInterfaceMode();
       } else if (hit("openOnboarding", "ctrl+shift+o")) {
-        e.preventDefault(); pushToast("Welcome tour isn't included in the Rust build — press Ctrl+K for commands");
+        e.preventDefault(); setTourOpen(true);
       } else if (hit("toggleVoiceInput", "ctrl+shift+d")) {
         e.preventDefault(); startVoice();
       }
@@ -424,14 +426,15 @@ export default function App() {
       // rebuild the "Worked for ..." line per turn from message timestamps.
       const expanded: UiMsg[] = [];
       let turnStart: number | null = null;
-      let turnEndIdx = -1;
+      let turnUserIdx = -1;
       let lastTs = 0;
       const closeTurn = (endTs: number) => {
-        if (turnStart !== null && turnEndIdx >= 0 && endTs > turnStart) {
-          expanded.splice(turnEndIdx + 1, 0, { role: "worked", content: fmtDuration(endTs - turnStart) });
-          turnEndIdx += 1;
+        if (turnStart !== null && turnUserIdx >= 0 && endTs > turnStart) {
+          // Original layout: the "Worked for ..." header sits right after the
+          // user message, collapsing the turn's tool steps beneath it.
+          expanded.splice(turnUserIdx + 1, 0, { role: "worked", content: fmtDuration(endTs - turnStart) });
         }
-        turnStart = null; turnEndIdx = -1;
+        turnStart = null; turnUserIdx = -1;
       };
       for (const m of session.messages as any[]) {
         if (m.role === "system") continue;
@@ -441,17 +444,14 @@ export default function App() {
           closeTurn(ts);
           turnStart = ts > 0 ? ts : null;
           expanded.push({ role: m.role, content: m.content, toolName: m.name });
-          turnEndIdx = expanded.length - 1;
+          turnUserIdx = expanded.length - 1;
         } else if (m.role === "assistant" && Array.isArray(m.tool_calls)) {
           for (const tc of m.tool_calls) expanded.push({ role: "tool_call", content: JSON.stringify(tc.arguments ?? {}), toolName: tc.name, toolId: tc.id });
           if (m.content) expanded.push({ role: "assistant", content: m.content });
-          if (expanded.length > 0) turnEndIdx = expanded.length - 1;
         } else if (m.role === "tool") {
           expanded.push({ role: "tool_result", content: m.content, toolName: m.name, toolId: m.tool_call_id, success: !String(m.content).startsWith("Error:") });
-          turnEndIdx = expanded.length - 1;
         } else {
           expanded.push({ role: m.role, content: m.content, toolName: m.name });
-          turnEndIdx = expanded.length - 1;
         }
       }
       closeTurn(lastTs);
@@ -648,7 +648,14 @@ export default function App() {
         st.files.forEach((v) => { adds += v.add; dels += v.del; });
         setLastTurn({ ok: st.ok, total: st.total, files: st.files.size, adds, dels });
         const worked = fmtDuration(Date.now() - turnStartRef.current);
-        setMessages((m) => [...m, { role: "worked", content: worked }]);
+        setMessages((m) => {
+          let userIdx = -1;
+          for (let j = m.length - 1; j >= 0; j--) { if (m[j].role === "user") { userIdx = j; break; } }
+          if (userIdx < 0) return [...m, { role: "worked" as const, content: worked }];
+          const c = [...m];
+          c.splice(userIdx + 1, 0, { role: "worked", content: worked });
+          return c;
+        });
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
@@ -721,6 +728,7 @@ export default function App() {
       { id: "browser", label: "Open Browser", icon: <IconGlobe />, run: () => setPaneTab("browser") },
       { id: "automations", label: "Open Automations", icon: <IconTimer />, run: () => setPaneTab("automations") },
       { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => openSettings("general") },
+      { id: "tour", label: "Welcome tour", hint: "Ctrl+Shift+O", icon: <IconSparkle />, run: () => setTourOpen(true) },
       { id: "updates", label: "Check for updates", icon: <IconRefresh />, run: () => setPaneTab("updates") },
       { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? <IconSun /> : <IconMoon />, run: () => setTheme(theme === "dark" ? "light" : "dark") },
       ...sessions.map((s) => ({ id: `sess-${s.id}`, label: s.title, hint: baseName(s.workspace), icon: <IconFolder />, run: () => void loadSession(s.id) })),
@@ -838,6 +846,7 @@ export default function App() {
           onAfterDataChange={() => void refreshSessions()}
           onOpenPaneTab={(tab) => { setSettingsOpen(false); setPaneTab(tab as PaneTab); }}
         />
+        <OnboardingTour open={tourOpen} onClose={() => { setTourOpen(false); localStorage.setItem("zcode-onboarded", "1"); void api.saveSettings({ onboarding_done: true }).catch(() => {}); }} />
       </TooltipProvider>
     );
   }
@@ -1006,27 +1015,34 @@ export default function App() {
           {messages.map((m, i) => {
             const msgTime = new Date(sessions.find((s) => s.id === activeId)?.updated_at ?? Date.now()).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
             const callArgs = m.toolId ? (messages.find((x) => x.toolId === m.toolId && x.role === "tool_call")?.content ?? "{}") : "{}";
+            // Tool rows belong to the nearest preceding "worked" header (turn
+            // start, original layout); collapsed headers hide their steps.
+            // Rows of the in-progress turn have no header yet and stay visible.
+            let govWorked = -1;
+            for (let j = i - 1; j >= 0; j--) {
+              if (messages[j].role === "worked") { govWorked = j; break; }
+              if (messages[j].role === "user") break;
+            }
+            const turnCollapsed = govWorked >= 0 && !expandedWorked.has(govWorked);
             if (m.role === "worked") {
-              let start = 0;
-              for (let j = i - 1; j >= 0; j--) { if (messages[j].role === "user") { start = j; break; } }
-              const segment = messages.slice(start + 1, i);
-              const calls = segment.filter((x) => x.role === "tool_call").length;
-              const results = segment.filter((x) => x.role === "tool_result");
-              const okCount = results.filter((x) => x.success).length;
-              const files = new Set(segment.filter((x) => x.role === "tool_call" && (x.toolName === "write_file" || x.toolName === "edit_file")).map((x) => { try { return JSON.parse(x.content)?.path ?? ""; } catch { return ""; } }).filter(Boolean));
               const open = expandedWorked.has(i);
+              let hasSteps = false;
+              for (let j = i + 1; j < messages.length && messages[j].role !== "user" && messages[j].role !== "worked"; j++) {
+                if (messages[j].role === "tool_call" || messages[j].role === "tool_result") { hasSteps = true; break; }
+              }
               return (
                 <div key={i} className="worked-wrap">
                   <button className="worked-line" aria-expanded={open} onClick={() => setExpandedWorked((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}>Worked for {m.content} <span className="worked-chev">{open ? "⌄" : "›"}</span></button>
-                  {open && <p className="worked-detail">{calls > 0 ? `${okCount}/${results.length} tool calls succeeded` : "No tool calls"}{files.size > 0 ? ` · ${files.size} file${files.size === 1 ? "" : "s"} changed` : ""}</p>}
+                  {open && !hasSteps && <p className="worked-detail">No tool calls in this turn</p>}
                 </div>
               );
             }
             if (m.role === "tool_call") {
-              if (officeMode) return null;
+              if (officeMode || turnCollapsed) return null;
               return <p key={i} className="tool-call-line" data-msgidx={i}><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
             }
             if (m.role === "tool_result") {
+              if (turnCollapsed) return null;
               const expanded = expandedTools.has(i);
               return (
                 <div key={i} className="tool-result-line" data-msgidx={i}>
@@ -1345,6 +1361,7 @@ export default function App() {
         </aside>
       )}
     </div>
+    <OnboardingTour open={tourOpen} onClose={() => { setTourOpen(false); localStorage.setItem("zcode-onboarded", "1"); void api.saveSettings({ onboarding_done: true }).catch(() => {}); }} />
     <Toaster toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
       <DialogContent className="p-0 overflow-hidden" aria-describedby={undefined}>

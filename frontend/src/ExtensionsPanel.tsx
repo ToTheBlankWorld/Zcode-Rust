@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { API_BASE } from "./api";
 import { Button } from "./components/ui/button";
+import { IconBlocks, IconSparkle, IconTrash } from "./icons";
 
 async function req(path: string, init?: RequestInit): Promise<any> {
   const r = await fetch(path.startsWith("/") ? `${API_BASE}${path}` : path, { headers: { "content-type": "application/json" }, ...init });
@@ -31,6 +32,27 @@ export default function ExtensionsPanel({ section = "all", query = "", variant =
       await load();
     } catch (e: any) { setMsg(String(e?.message ?? e)); }
   }
+  async function removeExtension(kindPath: "plugins" | "skills", name: string) {
+    if (!window.confirm(`Delete ${kindPath === "plugins" ? "plugin" : "skill"} '${name}'? This removes its folder from the workspace extensions directory.`)) return;
+    try {
+      await req(`/api/extensions/delete/${kindPath}/${encodeURIComponent(name)}`, { method: "DELETE" });
+      setMsg(`deleted ${name}`);
+      await load();
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+  }
+  function switchEl(kind: "plugin" | "skill", name: string, enabled: boolean) {
+    return (
+      <span
+        className={`settings-switch ${enabled ? "on" : ""}`}
+        role="switch"
+        aria-checked={!!enabled}
+        tabIndex={0}
+        aria-label={`Enable ${name}`}
+        onClick={() => void toggle(kind, name, enabled)}
+        onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); void toggle(kind, name, enabled); } }}
+      ><span className="knob" /></span>
+    );
+  }
   async function viewSkill(name: string) {
     try {
       const r = await req(`/api/extensions/skills/${encodeURIComponent(name)}`);
@@ -45,13 +67,35 @@ export default function ExtensionsPanel({ section = "all", query = "", variant =
   return (
     <section className="panel">
       {variant !== "settings" && <h2>{section === "plugins" ? "Plugins" : section === "skills" ? "Skills" : "Plugins & skills"}</h2>}
-      {plugins.map((p: any) => (
+      {plugins.map((p: any) => variant === "settings" ? (
+        <div key={`p-${p.name}`} className="ext-row-card">
+          <span className="ext-icon"><IconBlocks /></span>
+          <span className="ext-row-text">
+            <strong>{p.name}{p.version ? ` ${p.version}` : ""}</strong>
+            <small>{p.description || p.path}</small>
+            <small className="muted">{p.scope ?? ""}{p.permissions?.length ? ` · caps: ${p.permissions.join(", ")}` : ""}{p.tools?.length ? ` · tools: ${p.tools.map((x: any) => x.name).join(", ")}` : ""}{p.hooks?.length ? ` · hooks: ${p.hooks.length}` : ""}</small>
+          </span>
+          {switchEl("plugin", p.name, !!p.enabled)}
+          <button type="button" className="icon-btn" aria-label={`Delete ${p.name}`} title="Delete plugin" onClick={() => void removeExtension("plugins", p.name)}><IconTrash /></button>
+        </div>
+      ) : (
         <div key={`p-${p.name}`} className="tool-row">
           <span>plugin {p.name} {p.enabled ? "· on" : "· off"}<small className="muted block">{p.version ? `${p.version} · ` : ""}{p.scope ?? ""}{p.permissions?.length ? ` · caps: ${p.permissions.join(", ")}` : ""}{p.tools?.length ? ` · tools: ${p.tools.map((x: any) => x.name).join(", ")}` : ""}{p.hooks?.length ? ` · hooks: ${p.hooks.length}` : ""}</small><small className="muted block mono">{p.path}</small></span>
           <button onClick={() => void toggle("plugin", p.name, p.enabled)}>{p.enabled ? "disable" : "enable"}</button>
         </div>
       ))}
-      {skills.map((s: any) => (
+      {skills.map((s: any) => variant === "settings" ? (
+        <div key={`s-${s.name}`} className="ext-row-card">
+          <span className="ext-icon"><IconSparkle /></span>
+          <span className="ext-row-text">
+            <strong>{s.name}</strong>
+            <small>{s.description || s.path}</small>
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => void viewSkill(s.name)}>View</Button>
+          {switchEl("skill", s.name, !!s.enabled)}
+          <button type="button" className="icon-btn" aria-label={`Delete ${s.name}`} title="Delete skill" onClick={() => void removeExtension("skills", s.name)}><IconTrash /></button>
+        </div>
+      ) : (
         <div key={`s-${s.name}`} className="tool-row">
           <span>skill {s.name} {s.enabled ? "· on" : "· off"}</span>
           <span>

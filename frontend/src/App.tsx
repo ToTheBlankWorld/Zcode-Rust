@@ -238,6 +238,7 @@ export default function App() {
   const findInputRef = useRef<HTMLInputElement>(null);
   const [termHeight, setTermHeight] = useState(() => Number(localStorage.getItem("zcode-term-height") ?? 240));
   const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-explicit-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
+  const [removedWorkspaces, setRemovedWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-removed-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
   const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
@@ -269,6 +270,16 @@ export default function App() {
     document.documentElement.dataset.codeWrap = localStorage.getItem("zcode-code-wrap") ?? "nowrap";
   }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  // Live settings changes made from the Settings overlay.
+  useEffect(() => {
+    const onRemoved = () => { try { const v = JSON.parse(localStorage.getItem("zcode-removed-workspaces") ?? "[]"); if (Array.isArray(v)) setRemovedWorkspaces(v.map(String)); } catch { /* ignore */ } };
+    const onIface = () => setOfficeMode(localStorage.getItem("zcode-interface-mode") === "office");
+    const onCu = () => setCuEnabled(localStorage.getItem("zcode-cu-enabled") === "1");
+    window.addEventListener("zcode-removed-workspaces", onRemoved);
+    window.addEventListener("zcode-iface-mode", onIface);
+    window.addEventListener("zcode-cu-changed", onCu);
+    return () => { window.removeEventListener("zcode-removed-workspaces", onRemoved); window.removeEventListener("zcode-iface-mode", onIface); window.removeEventListener("zcode-cu-changed", onCu); };
+  }, []);
   const findMatches = useMemo(() => {
     const q = findQ.trim().toLowerCase();
     if (!findOpen || !q) return [] as number[];
@@ -464,7 +475,7 @@ export default function App() {
         setModel(String(cfg.config?.model ?? "mock-1"));
         setBaseUrl(String(cfg.config?.base_url ?? ""));
         setPermissionMode(String(cfg.config?.permission_mode ?? "ask"));
-        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); if (st0.interface_mode === "office") { setOfficeMode(true); localStorage.setItem("zcode-interface-mode", "office"); } if (st0.computer_use_enabled === true) { localStorage.setItem("zcode-cu-enabled", "1"); setCuEnabled(true); } } catch { /* ignore */ }
+        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); if (st0.interface_mode === "office") { setOfficeMode(true); localStorage.setItem("zcode-interface-mode", "office"); } if (st0.computer_use_enabled === true) { localStorage.setItem("zcode-cu-enabled", "1"); setCuEnabled(true); } if (Array.isArray(st0.removed_workspaces)) { const rw = st0.removed_workspaces.map(String); setRemovedWorkspaces(rw); localStorage.setItem("zcode-removed-workspaces", JSON.stringify(rw)); } } catch { /* ignore */ }
         setWorkspacePath(String(cfg.config?.workspace ?? ""));
         setTools((await api.tools()).tools);
         try {
@@ -699,7 +710,7 @@ export default function App() {
 
   const paletteItems = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
-    const all = [
+    const all: { id: string; label: string; hint?: string; icon: React.ReactNode; run: () => void }[] = [
       { id: "new", label: "New task", hint: "Ctrl+N", icon: <IconSparkle />, run: () => void newSession() },
       { id: "files", label: "Open Files", icon: <IconFolder />, run: () => setPaneTab("files") },
       { id: "terminal", label: "Open Terminal", icon: <IconTerminal />, run: () => setPaneTab("terminal") },
@@ -770,8 +781,11 @@ export default function App() {
       const ws = normWs(raw);
       if (!byLower.has(ws.toLowerCase()) && !ordered.some((o) => o.toLowerCase() === ws.toLowerCase())) ordered.push(ws);
     }
-    return ordered.map((ws) => [ws, byLower.get(ws.toLowerCase()) ?? []] as const);
-  }, [grouped, knownWorkspaces, searchQ]);
+    const removedLower = new Set(removedWorkspaces.map((w) => normWs(w).toLowerCase()));
+    return ordered
+      .filter((ws) => !removedLower.has(normWs(ws).toLowerCase()))
+      .map((ws) => [ws, byLower.get(ws.toLowerCase()) ?? []] as const);
+  }, [grouped, knownWorkspaces, searchQ, removedWorkspaces]);
   const allProjectsCollapsed = projectRows.length > 0 && projectRows.every(([ws]) => collapsedProjects.has(ws));
   function toggleProject(ws: string) {
     setCollapsedProjects((prev) => { const n = new Set(prev); if (n.has(ws)) n.delete(ws); else n.add(ws); return n; });

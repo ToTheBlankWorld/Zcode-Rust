@@ -50,7 +50,7 @@ const NAV: { section: string; items: { id: SettingsPage; label: string; icon: Re
     items: [
       { id: "sync", label: "Data sync", icon: <IconRefresh />, blurb: "Sync local configuration to remote devices." },
       { id: "usage", label: "Usage stats", icon: <IconChart />, blurb: "" },
-      { id: "projects", label: "Project Management", icon: <IconFolderOpen />, blurb: "" },
+      { id: "projects", label: "Project Management", icon: <IconFolderOpen />, blurb: "Removing a project takes it out of the sidebar and the project picker. Its sessions stay in Recent and search, and nothing on disk is touched." },
       { id: "worktrees", label: "Worktrees", icon: <IconGit />, blurb: "" },
       { id: "archive", label: "Archive management", icon: <IconArchive />, blurb: "" },
     ],
@@ -66,6 +66,10 @@ async function req(path: string, init?: RequestInit): Promise<any> {
 }
 function cleanPath(p: string): string {
   return typeof p === "string" ? p.split("\\\\?\\").join("") : p;
+}
+/** Normalize a workspace path for grouping: forward slashes, no trailing separator. */
+function normWs(p: string): string {
+  return cleanPath(p).replace(/\\/g, "/").trim().replace(/\/+$/, "").replace(/\/\.+$/, "");
 }
 function baseName(p: string): string {
   const parts = cleanPath(p).split(/[\\/]/).filter(Boolean);
@@ -152,9 +156,9 @@ export default function SettingsView(props: Props) {
           {page === "appearance" && <AppearancePage {...props} />}
           {page === "models" && <ModelsPage {...props} />}
           {page === "browser" && <BrowserPage {...props} />}
-          {page === "computer" && <ComputerPage />}
+          {page === "computer" && <ComputerPage {...props} />}
           {page === "remote" && <RemotePage {...props} />}
-          {page === "shortcuts" && <ShortcutsPage />}
+          {page === "shortcuts" && <ShortcutsPage {...props} />}
           {page === "personalization" && <PersonalizationPage {...props} />}
           {page === "behavior" && <BehaviorPage {...props} />}
           {page === "memory" && <MemoryPage {...props} />}
@@ -162,7 +166,7 @@ export default function SettingsView(props: Props) {
           {page === "plugins" && <PluginsSettingsPage goPage={setPage} {...props} />}
           {page === "mcp" && <McpSettingsPage goPage={setPage} {...props} />}
           {page === "skills" && <SkillsSettingsPage goPage={setPage} {...props} />}
-          {page === "commands" && <CommandsPage />}
+          {page === "commands" && <CommandsPage {...props} />}
           {page === "hooks" && <HooksSettingsPage goPage={setPage} {...props} />}
           {page === "sync" && <SyncPage {...props} />}
           {page === "usage" && <UsagePage />}
@@ -1212,30 +1216,157 @@ function MemoryPage(props: Props) {
   );
 }
 
+const BUILTIN_SUBAGENTS = [
+  {
+    id: "general-purpose",
+    name: "general-purpose",
+    badge: "All tools",
+    description: "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.",
+    instructions: "",
+    allowWrite: true,
+    iconClass: "builtin-general",
+  },
+  {
+    id: "explore",
+    name: "Explore",
+    badge: "7 tools",
+    description: "Read-only search agent for broad fan-out searches.",
+    instructions: "You are Explore, a read-only search agent. Search broadly (list/read/grep/glob) and report findings with file references. Do not modify anything.",
+    allowWrite: false,
+    iconClass: "builtin-explore",
+  },
+];
 function SubagentsPage(props: Props) {
+  const [settings, save] = useSettings();
+  const [q, setQ] = useState("");
+  const [profile, setProfile] = useState("custom");
   const [prompt, setPrompt] = useState("");
   const [allowWrite, setAllowWrite] = useState(false);
   const [out, setOut] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newInstructions, setNewInstructions] = useState("");
+  const [newAllowWrite, setNewAllowWrite] = useState(false);
+  const customProfiles: any[] = Array.isArray(settings.subagent_profiles) ? settings.subagent_profiles : [];
+  const builtinModel = (id: string) => String(settings[`subagent_model_${id}`] ?? "");
+  async function createProfile() {
+    if (!newName.trim()) return;
+    const next = [...customProfiles, { name: newName.trim(), instructions: newInstructions, allow_write: newAllowWrite }];
+    await save({ subagent_profiles: next });
+    setNewName(""); setNewInstructions(""); setNewAllowWrite(false); setShowNew(false);
+    props.pushToast("Subagent saved");
+  }
+  async function deleteProfile(i: number) {
+    await save({ subagent_profiles: customProfiles.filter((_, j) => j !== i) });
+    if (profile === `custom:${i}`) setProfile("custom");
+  }
   async function run() {
     if (!prompt.trim()) return;
     setBusy(true); setOut("");
+    let instructions = "";
+    let allow = allowWrite;
+    let model: string | undefined;
+    if (profile.startsWith("builtin:")) {
+      const b = BUILTIN_SUBAGENTS.find((x) => x.id === profile.slice("builtin:".length));
+      if (b) {
+        instructions = b.instructions;
+        allow = b.allowWrite;
+        model = builtinModel(b.id) || undefined;
+      }
+    } else if (profile.startsWith("custom:")) {
+      const c = customProfiles[Number(profile.slice("custom:".length))];
+      if (c) { instructions = String(c.instructions ?? ""); allow = c.allow_write === true; }
+    }
+    const fullPrompt = instructions.trim() ? `${instructions.trim()}\n\nTask: ${prompt.trim()}` : prompt.trim();
     try {
-      const r = await req("/api/subagents", { method: "POST", body: JSON.stringify({ prompt, allow_write: allowWrite }) });
+      const r = await req("/api/subagents", { method: "POST", body: JSON.stringify({ prompt: fullPrompt, allow_write: allow, ...(model ? { model } : {}) }) });
       const o = r.outcome ?? r;
       setOut(`${String(o.summary ?? JSON.stringify(r)).slice(0, 4000)}${o.turns ? `\n\n(turns: ${o.turns})` : ""}`);
     } catch (e: any) { setOut(String(e?.message ?? e)); }
     setBusy(false);
-    void props;
   }
+  const total = customProfiles.length + BUILTIN_SUBAGENTS.length;
+  const matches = (s: string) => !q || s.toLowerCase().includes(q.toLowerCase());
   return (
-    <PageCard>
-      <p className="muted">Subagents run an isolated agent task and return a summary. They are read-only unless you explicitly allow writes.</p>
-      <Field label="Task prompt"><textarea className="settings-textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Investigate how X is implemented and summarize." /></Field>
-      <label className="settings-inline-check"><input type="checkbox" checked={allowWrite} onChange={(e) => setAllowWrite(e.target.checked)} /> Allow writes</label>
-      <div className="settings-actions"><Button disabled={busy || !prompt.trim()} onClick={() => void run()}>{busy ? "Running…" : "Run subagent"}</Button></div>
-      {out && <pre className="tool-out settings-out">{out}</pre>}
-    </PageCard>
+    <>
+      <div className="ext-head">
+        <span className="scope-pill"><IconMonitor /> This computer · User</span>
+        <span className="commands-count">Subagents <strong>{total}</strong></span>
+        <span className="spacer" />
+        <label className="settings-search ext-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search subagents…" aria-label="Search subagents" /></label>
+      </div>
+      <h2 className="settings-section-title">Installed <span className="muted">{customProfiles.length} items</span></h2>
+      <div className="ext-actions-row">
+        <span className="spacer" />
+        <Button size="sm" className="provider-add-btn" onClick={() => setShowNew((v) => !v)}><IconPlus /> New</Button>
+      </div>
+      {showNew && (
+        <PageCard>
+          <Field label="Name"><input className="settings-input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="my-agent" /></Field>
+          <Field label="System prompt instructions"><textarea className="settings-textarea" rows={4} value={newInstructions} onChange={(e) => setNewInstructions(e.target.value)} placeholder="You are a focused agent that…" /></Field>
+          <label className="settings-inline-check"><input type="checkbox" checked={newAllowWrite} onChange={(e) => setNewAllowWrite(e.target.checked)} /> Allow writes (default subagents are read-only)</label>
+          <div className="settings-actions"><Button disabled={!newName.trim()} onClick={() => void createProfile()}>Save subagent</Button></div>
+        </PageCard>
+      )}
+      {customProfiles.length === 0 ? (
+        <div className="settings-empty-box">
+          <strong>No subagents found</strong>
+          <p className="muted">Fill in the subagent name, tools, and system prompt, then save to return to the list.</p>
+          <Button size="sm" className="provider-add-btn" onClick={() => setShowNew(true)}><IconPlus /> New</Button>
+        </div>
+      ) : (
+        <PageCard>
+          {customProfiles.map((c: any, i: number) => matches(`${c.name} ${c.instructions ?? ""}`) && (
+            <div key={i} className="settings-row">
+              <span><strong>{c.name}</strong> <Badge tone={c.allow_write ? "rust" : "ok"}>{c.allow_write ? "Writes allowed" : "Read-only"}</Badge> <span className="muted">{String(c.instructions ?? "").slice(0, 80)}</span></span>
+              <span className="cu-inline">
+                <Button size="sm" variant="outline" onClick={() => setProfile(`custom:${i}`)}>Run</Button>
+                <Button size="sm" variant="ghost" onClick={() => void deleteProfile(i)}><IconTrash /></Button>
+              </span>
+            </div>
+          ))}
+        </PageCard>
+      )}
+      <h2 className="settings-section-title">Built-in subagents <span className="muted">{BUILTIN_SUBAGENTS.length} items</span></h2>
+      <div className="ext-row-list">
+        {BUILTIN_SUBAGENTS.filter((b) => matches(`${b.name} ${b.description}`)).map((b) => (
+          <div key={b.id} className="ext-row-card">
+            <span className={`ext-icon ${b.iconClass}`}><IconBot /></span>
+            <span className="ext-row-text">
+              <strong>{b.name} <span className="tool-badge">{b.badge}</span></strong>
+              <small>{b.description}</small>
+            </span>
+            <select
+              className="settings-input subagent-model-select"
+              value={builtinModel(b.id)}
+              onChange={(e) => void save({ [`subagent_model_${b.id}`]: e.target.value })}
+              aria-label={`Model for ${b.name}`}
+              title="Model used when this subagent runs (Default = active provider model)"
+            >
+              <option value="">Default</option>
+              <option value={props.model}>{props.model}</option>
+              <option value="mock-1">mock-1</option>
+            </select>
+          </div>
+        ))}
+      </div>
+      <PageCard>
+        <h3 className="settings-card-title">Run a subagent</h3>
+        <p className="muted">Subagents run an isolated agent task and return a summary. Built-in Explore is always read-only; custom agents use their saved write setting.</p>
+        <Field label="Agent">
+          <select className="settings-input" value={profile} onChange={(e) => setProfile(e.target.value)} aria-label="Subagent profile">
+            <option value="custom">Custom prompt (no profile)</option>
+            {BUILTIN_SUBAGENTS.map((b) => <option key={b.id} value={`builtin:${b.id}`}>{b.name}</option>)}
+            {customProfiles.map((c: any, i: number) => <option key={i} value={`custom:${i}`}>{c.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Task prompt"><textarea className="settings-textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Investigate how X is implemented and summarize." /></Field>
+        <label className="settings-inline-check"><input type="checkbox" checked={allowWrite} disabled={profile.startsWith("builtin:")} onChange={(e) => setAllowWrite(e.target.checked)} /> Allow writes</label>
+        <div className="settings-actions"><Button disabled={busy || !prompt.trim()} onClick={() => void run()}>{busy ? "Running…" : "Run subagent"}</Button></div>
+        {out && <pre className="tool-out settings-out">{out}</pre>}
+      </PageCard>
+    </>
   );
 }
 
@@ -1519,7 +1650,14 @@ function SkillsSettingsPage(props: PageProps) {
       <h2 className="settings-section-title">Installed <span className="muted">{counts.skills ?? "—"}</span></h2>
       <div className="ext-actions-row">
         <span className="spacer" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><button type="button" className="icon-btn" aria-label="More actions"><IconMore /></button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => setRefreshKey((k) => k + 1)}>Reload extensions</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh skills" onClick={() => setRefreshKey((k) => k + 1)}><IconRefresh /></Button>
+        <Button size="sm" className="provider-add-btn" onClick={() => document.getElementById("skill-install-source")?.focus()}><IconPlus /> New</Button>
       </div>
       <ExtensionsPanel key={refreshKey} section="skills" query={q} variant="settings" />
       <PageCard>
@@ -2018,43 +2156,169 @@ function UsagePage() {
 }
 
 function ProjectsPage(props: Props) {
+  const [settings, save] = useSettings();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  useEffect(() => { void (async () => { try { setSessions((await api.sessions()).sessions ?? []); } catch { /* ignore */ } })(); }, []);
-  const groups = useMemo(() => {
-    const map = new Map<string, SessionSummary[]>();
+  const [q, setQ] = useState("");
+  const [deviceFilter, setDeviceFilter] = useState("all");
+  const [sort, setSort] = useState<"active" | "name" | "sessions">("active");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [removedOpen, setRemovedOpen] = useState(false);
+  const load = useCallback(async () => {
+    try { setSessions((await api.sessions()).sessions ?? []); } catch { /* ignore */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const removed: string[] = Array.isArray(settings.removed_workspaces) ? settings.removed_workspaces.map(String) : [];
+  const removedLower = new Set(removed.map((w) => normWs(w).toLowerCase()));
+  const byWs = useMemo(() => {
+    const map = new Map<string, { name: string; path: string; count: number; last: number }>();
     for (const s of sessions) {
-      const key = cleanPath(s.workspace);
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(s);
+      const key = normWs(s.workspace);
+      const lower = key.toLowerCase();
+      const cur = map.get(lower) ?? { name: baseName(key), path: key, count: 0, last: 0 };
+      cur.count += 1;
+      cur.last = Math.max(cur.last, s.updated_at);
+      map.set(lower, cur);
     }
-    return [...map.entries()];
+    return map;
   }, [sessions]);
+  const knownOnly = useMemo(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("zcode-explicit-workspaces") ?? "[]") as string[];
+      return (Array.isArray(v) ? v : []).map(normWs).filter((w) => !byWs.has(w.toLowerCase()));
+    } catch { return [] as string[]; }
+  }, [byWs]);
+  const allProjects = useMemo(() => {
+    const list = [...byWs.values()].map((p) => ({ ...p, removed: false }));
+    for (const w of knownOnly) {
+      if (!removedLower.has(w.toLowerCase())) list.push({ name: baseName(w), path: w, count: 0, last: 0, removed: false });
+    }
+    const filtered = list.filter((p) =>
+      (!q || p.name.toLowerCase().includes(q.toLowerCase()) || p.path.toLowerCase().includes(q.toLowerCase())) &&
+      (deviceFilter === "all" || deviceFilter === "this")
+    );
+    return filtered.sort((a, b) =>
+      sort === "name" ? a.name.localeCompare(b.name) :
+      sort === "sessions" ? b.count - a.count :
+      b.last - a.last
+    );
+  }, [byWs, knownOnly, q, deviceFilter, sort, removedLower]);
+  const removedProjects = useMemo(() => {
+    const counts = new Map<string, { count: number; last: number }>();
+    for (const s of sessions) {
+      const k = normWs(s.workspace).toLowerCase();
+      const cur = counts.get(k) ?? { count: 0, last: 0 };
+      cur.count += 1; cur.last = Math.max(cur.last, s.updated_at);
+      counts.set(k, cur);
+    }
+    return removed.map((w) => {
+      const key = normWs(w);
+      const c = counts.get(key.toLowerCase());
+      return { name: baseName(key), path: key, count: c?.count ?? 0, last: c?.last ?? 0 };
+    });
+  }, [removed, sessions]);
+  async function setRemoved(next: string[]) {
+    await save({ removed_workspaces: next });
+    localStorage.setItem("zcode-removed-workspaces", JSON.stringify(next));
+    window.dispatchEvent(new Event("zcode-removed-workspaces"));
+  }
+  async function removeSelected() {
+    if (!window.confirm(`Remove ${selected.size} project(s) from the sidebar and project picker? Sessions stay in search and nothing on disk is touched.`)) return;
+    const seen = new Set<string>();
+    const next: string[] = [];
+    for (const w of [...removed.map(normWs), ...[...selected].map(normWs)]) {
+      const k = w.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); next.push(w); }
+    }
+    await setRemoved(next);
+    setSelected(new Set());
+    props.pushToast("Projects removed (sessions are kept)");
+    props.onAfterDataChange?.();
+  }
+  async function restoreProject(path: string) {
+    const next = removed.filter((w) => normWs(w).toLowerCase() !== path.toLowerCase());
+    await setRemoved(next);
+    props.pushToast("Project restored");
+    props.onAfterDataChange?.();
+  }
+  const allChecked = allProjects.length > 0 && allProjects.every((p) => selected.has(p.path));
   return (
-    <PageCard>
-      {groups.length === 0 && <p className="muted">No projects yet. Start a task in any folder and it will appear here.</p>}
-      {groups.map(([ws, list]) => (
-        <div key={ws} className="settings-row">
-          <span><IconFolder className="inline-icon" /> <strong>{baseName(ws)}</strong> <span className="muted mono">{ws}</span></span>
-          <span>
-            <span className="muted">{list.length} task{list.length === 1 ? "" : "s"}</span>{" "}
-            <Button size="sm" variant="outline" onClick={() => { props.onWorkspaceChange(ws); props.onBack(); }}>Open workspace</Button>
-          </span>
+    <>
+      <div className="archive-controls">
+        <label className="settings-search archive-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search projects, folders or devices" aria-label="Search projects" /></label>
+        <select className="settings-input" value={deviceFilter} onChange={(e) => setDeviceFilter(e.target.value)} aria-label="Filter by device">
+          <option value="all">All projects</option>
+          <option value="this">This computer</option>
+        </select>
+        <span className="muted">Sort by</span>
+        <select className="settings-input" value={sort} onChange={(e) => setSort(e.target.value as "active" | "name" | "sessions")} aria-label="Sort projects">
+          <option value="active">Last active</option>
+          <option value="name">Name</option>
+          <option value="sessions">Sessions</option>
+        </select>
+      </div>
+      {selected.size > 0 && (
+        <div className="ext-actions-row">
+          <span className="muted">{selected.size} selected</span>
+          <span className="spacer" />
+          <Button size="sm" variant="danger" onClick={() => void removeSelected()}><IconTrash /> Remove projects</Button>
         </div>
-      ))}
-    </PageCard>
+      )}
+      <div className="settings-card projects-card">
+        <div className="proj-head">
+          <input type="checkbox" className="settings-check" checked={allChecked} aria-label="Select all projects" onChange={(e) => setSelected(e.target.checked ? new Set(allProjects.map((p) => p.path)) : new Set())} />
+          <span>Project</span><span>Device</span><span>Sessions</span><span>Last active</span>
+        </div>
+        {allProjects.map((p) => (
+          <div key={p.path} className="proj-row" onClick={() => { props.onWorkspaceChange(p.path); props.onBack(); }} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") { props.onWorkspaceChange(p.path); props.onBack(); } }}>
+            <input type="checkbox" className="settings-check" checked={selected.has(p.path)} aria-label={`Select ${p.name}`} onClick={(e) => e.stopPropagation()} onChange={(e) => setSelected((prev) => { const n = new Set(prev); if (e.target.checked) n.add(p.path); else n.delete(p.path); return n; })} />
+            <span className="proj-name"><IconFolder /> <span><strong>{p.name}</strong><small className="mono">{p.path}</small></span></span>
+            <span className="muted">This computer</span>
+            <span>{p.count}</span>
+            <span className="muted">{p.last ? relTime(p.last) : "Never"}</span>
+          </div>
+        ))}
+        {allProjects.length === 0 && <p className="muted sc-empty">No projects match.</p>}
+      </div>
+      <button type="button" className="removed-toggle" onClick={() => setRemovedOpen((v) => !v)} aria-expanded={removedOpen}>
+        <IconFolder /> Removed projects <IconChevronRight className={removedOpen ? "rotate-90" : ""} />
+        <span className="spacer" />
+        <span className="muted">{removedProjects.length} project{removedProjects.length === 1 ? "" : "s"}</span>
+      </button>
+      {removedOpen && (
+        <PageCard>
+          {removedProjects.length === 0 && <p className="muted">No removed projects.</p>}
+          {removedProjects.map((p) => (
+            <div key={p.path} className="settings-row">
+              <span><strong>{p.name}</strong> <span className="muted mono">{p.path}</span></span>
+              <Button size="sm" variant="outline" onClick={() => void restoreProject(p.path)}>Restore project</Button>
+            </div>
+          ))}
+        </PageCard>
+      )}
+    </>
   );
 }
 
 function WorktreesPage(props: Props) {
-  const [out, setOut] = useState("");
+  const [entries, setEntries] = useState<{ path: string; head: string; branch: string }[]>([]);
   const [path, setPath] = useState("");
   const [branch, setBranch] = useState("");
+  const [msg, setMsg] = useState("");
   const load = useCallback(async () => {
     try {
       const r = await api.execTool("git", { op: "worktree_list" });
-      const v = r.result ?? r;
-      setOut(String(v.stdout ?? v.output ?? JSON.stringify(v, null, 2)));
-    } catch (e: any) { setOut(String(e?.message ?? e)); }
+      const v: any = r.result ?? r;
+      const text = String(v.stdout ?? v.output ?? "");
+      const parsed: { path: string; head: string; branch: string }[] = [];
+      let cur: any = null;
+      for (const line of text.split("\n")) {
+        if (line.startsWith("worktree ")) { cur = { path: line.slice(9).trim(), head: "", branch: "" }; parsed.push(cur); }
+        else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5).trim();
+        else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace("refs/heads/", "").trim();
+        else if (cur && line.trim() === "detached") cur.branch = "detached";
+      }
+      setEntries(parsed.filter((e) => e.path));
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   async function create() {
@@ -2066,19 +2330,35 @@ function WorktreesPage(props: Props) {
         return;
       }
       const r = await api.execTool("git", { op: "worktree_create", path, ...(branch ? { branch } : {}) });
-      setOut(JSON.stringify(r.result ?? r, null, 2));
       props.pushToast("Worktree created");
+      void r;
       await load();
-    } catch (e: any) { setOut(String(e?.message ?? e)); }
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
   }
   return (
     <>
+      <div className="ext-head">
+        <span className="scope-pill"><IconMonitor /> This computer · User</span>
+        <span className="muted">{entries.length} worktree{entries.length === 1 ? "" : "s"}{entries.length === 0 ? " · about 0 B" : ""}</span>
+        <span className="spacer" />
+        <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh worktrees" onClick={() => void load()}><IconRefresh /></Button>
+      </div>
+      {entries.length === 0 ? (
+        <div className="settings-empty-box wt-empty"><span>No worktrees yet</span></div>
+      ) : (
+        <PageCard>
+          {entries.map((e) => (
+            <div key={e.path} className="settings-row">
+              <span className="mono wrap-any">{e.path}</span>
+              <span className="muted">{e.branch ? `branch ${e.branch}` : "detached"}{e.head ? ` · ${e.head.slice(0, 7)}` : ""}</span>
+            </div>
+          ))}
+        </PageCard>
+      )}
+      {msg && <p className="muted">{msg}</p>}
       <PageCard>
-        <div className="settings-actions"><Button variant="outline" size="sm" onClick={() => void load()}><IconRefresh /> Refresh</Button></div>
-        <pre className="tool-out settings-out">{out || "Loading…"}</pre>
-      </PageCard>
-      <PageCard>
-        <Field label="New worktree path (relative to workspace parent)"><input className="settings-input" value={path} onChange={(e) => setPath(e.target.value)} placeholder="../my-worktree" /></Field>
+        <h3 className="settings-card-title">New worktree</h3>
+        <Field label="Path (relative to workspace parent)"><input className="settings-input" value={path} onChange={(e) => setPath(e.target.value)} placeholder="../my-worktree" /></Field>
         <Field label="Branch (optional)"><input className="settings-input" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="feature/xyz" /></Field>
         <div className="settings-actions"><Button disabled={!path.trim()} onClick={() => void create()}>Create worktree</Button></div>
       </PageCard>

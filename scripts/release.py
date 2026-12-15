@@ -51,6 +51,70 @@ def badge(version: str) -> str:
     return f"Version-{version.replace('-', '--')}-red"
 
 
+def smoke_installer(inst: pathlib.Path) -> int:
+    """Windows install -> launch/health -> uninstall (DB must survive) ->
+    reinstall -> launch/health. Leaves the app installed."""
+    if sys.platform != "win32":
+        print("smoke: Windows only, skipping")
+        return 0
+    install_dir = pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "Zcode-Rust"
+    exe = install_dir / "zcode-desktop.exe"
+    uninstaller = install_dir / "uninstall.exe"
+    db = pathlib.Path.home() / "AppData" / "Roaming" / "zcode-rust" / "zcode-rust.db"
+    db_before = (db.stat().st_size, db.stat().st_mtime) if db.exists() else None
+    print(f"smoke: db before = {db_before}")
+
+    def launch_health(tag: str) -> bool:
+        subprocess.run(["powershell", "-Command", "Get-Process zcode-desktop -EA SilentlyContinue | Stop-Process -Force"], capture_output=True)
+        time.sleep(1)
+        proc = subprocess.Popen([str(exe)], cwd=str(REPO))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ok = False
+        for _ in range(60):
+            try:
+                with opener.open("http://127.0.0.1:3030/health", timeout=2) as r:
+                    ok = r.status == 200
+                    break
+            except Exception:
+                time.sleep(0.5)
+        print(f"smoke: {tag} health ok={ok}")
+        subprocess.run(["powershell", "-Command", "Get-Process zcode-desktop -EA SilentlyContinue | Stop-Process -Force"], capture_output=True)
+        time.sleep(1)
+        proc.poll()
+        return ok
+
+    r = subprocess.run([str(inst), "/S"])
+    print(f"smoke: silent install exit={r.returncode}")
+    if r.returncode != 0 or not exe.exists():
+        return 1
+    if not launch_health("after install"):
+        return 1
+    if not uninstaller.exists():
+        print(f"smoke: uninstaller missing at {uninstaller}")
+        return 1
+    r = subprocess.run([str(uninstaller), "/S"])
+    print(f"smoke: silent uninstall exit={r.returncode}")
+    for _ in range(30):
+        if not exe.exists():
+            break
+        time.sleep(0.5)
+    if exe.exists():
+        print("smoke: exe still present after uninstall")
+        return 1
+    db_after = db.exists()
+    print(f"smoke: db exists after uninstall: {db_after}")
+    if db_before is not None and not db_after:
+        return 1
+    r = subprocess.run([str(inst), "/S"])
+    print(f"smoke: silent reinstall exit={r.returncode}")
+    if r.returncode != 0 or not exe.exists():
+        return 1
+    if not launch_health("after reinstall"):
+        return 1
+    print("SMOKE PASS: install/uninstall/reinstall cycle healthy, user DB preserved")
+    return 0
+
+
 def detect_old_installer(docs: dict) -> tuple[str, str]:
     """Extract (size_str, hash) of the current installer from PERFORMANCE.md."""
     perf = docs["docs/PERFORMANCE.md"]
@@ -85,7 +149,12 @@ def main() -> int:
     ap.add_argument("--skip-build", action="store_true", help="reuse existing bundle artifacts (must match --version)")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and doc replacements; mutate nothing")
     ap.add_argument("--allow-dirty", action="store_true", help="allow a dirty git tree (commits will include it)")
+    ap.add_argument("--smoke", action="store_true", help="after publishing, run the install/uninstall/reinstall smoke cycle")
+    ap.add_argument("--smoke-installer", default=None, help="standalone: smoke-test this installer file and exit")
     args = ap.parse_args()
+
+    if args.smoke_installer:
+        return smoke_installer(pathlib.Path(args.smoke_installer))
 
     new_ver = args.version
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", new_ver):
@@ -243,6 +312,8 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
         time.sleep(5)
     print(f"pages updated: {pages_ok}")
     print(f"release: {rel['url']}")
+    if args.smoke and ok and pages_ok:
+        return smoke_installer(stage / inst.name) or 0
     return 0 if (ok and pages_ok) else 1
 
 

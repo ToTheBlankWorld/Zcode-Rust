@@ -182,6 +182,7 @@ export default function App() {
   const [modelFilter, setModelFilter] = useState("");
   const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [splashPhase, setSplashPhase] = useState<"show" | "leaving" | "gone">("show");
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("models");
   const openSettings = useCallback((page: SettingsPage) => { setSettingsPage(page); setSettingsOpen(true); }, []);
   const [hist, setHist] = useState<string[]>([]);
@@ -205,6 +206,12 @@ export default function App() {
     mq.addEventListener?.("change", apply);
     return () => mq.removeEventListener?.("change", apply);
   }, [theme]);
+  useEffect(() => {
+    if (!booted) return;
+    const t1 = window.setTimeout(() => setSplashPhase("leaving"), 420);
+    const t2 = window.setTimeout(() => setSplashPhase("gone"), 900);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+  }, [booted]);
   useEffect(() => {
     const fs = localStorage.getItem("zcode-ui-font-size");
     if (fs) document.documentElement.style.setProperty("--ui-font-size", `${fs}px`);
@@ -516,9 +523,18 @@ export default function App() {
 
   const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
 
+  const splash = splashPhase !== "gone" ? (
+    <div className={`boot-splash ${splashPhase === "leaving" ? "leaving" : ""}`} aria-hidden>
+      <img className="boot-logo" src="icon.png" alt="" />
+      <div className="boot-name">Zcode-Rust</div>
+      <div className="boot-bar"><span /></div>
+    </div>
+  ) : null;
+
   if (settingsOpen) {
     return (
       <TooltipProvider>
+        {splash}
         <SettingsView
           initialPage={settingsPage}
           onBack={() => setSettingsOpen(false)}
@@ -536,6 +552,7 @@ export default function App() {
 
   return (
     <TooltipProvider>
+    {splash}
     <div
       className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       style={paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 280}px 1fr ${paneWidth}px` } : undefined}

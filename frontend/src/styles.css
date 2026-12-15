@@ -474,3 +474,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .menu-hint { margin-left: auto; color: var(--faint); font-size: 11px; padding-left: 18px; }
 .browser-out { max-height: 520px; white-space: pre-wrap; }
 .session-row { font-size: 13px; }
+
+/* boot splash / opening animation */
+.boot-splash { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; transition: opacity .45s ease, visibility .45s ease; }
+.boot-splash.leaving { opacity: 0; visibility: hidden; }
+.boot-logo { width: 76px; height: 76px; border-radius: 16px; box-shadow: 0 18px 50px rgb(0 0 0 / .5); animation: boot-pop .55s cubic-bezier(.2,.9,.25,1.15) both; }
+.boot-name { font-size: 15px; font-weight: 600; letter-spacing: .02em; color: var(--text); animation: boot-pop .5s .08s ease both; }
+.boot-bar { width: 152px; height: 3px; border-radius: 99px; background: var(--surface-hover); overflow: hidden; animation: boot-pop .5s .16s ease both; }
+.boot-bar span { display: block; height: 100%; width: 40%; border-radius: 99px; background: var(--accent); animation: boot-slide 1.05s ease-in-out infinite; }
+@keyframes boot-pop { from { opacity: 0; transform: scale(.88) translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes boot-slide { from { transform: translateX(-110%); } to { transform: translateX(390%); } }
+@media (prefers-reduced-motion: reduce) {
+  .boot-logo, .boot-name, .boot-bar, .boot-bar span, .shell, .sidebar > *, .main, .msg { animation: none !important; }
+  .boot-splash { transition: none; }
+}

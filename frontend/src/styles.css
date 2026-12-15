@@ -336,3 +336,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 :root[data-theme="light"] .composer-card:focus-within { border-color: rgba(10, 10, 10, 0.25); }
 .stream-caret::after { content: "▍"; color: var(--accent); animation: caret-blink 1s steps(1) infinite; margin-left: 1px; }
 @keyframes caret-blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
+
+/* frameless window controls + drag regions (original Windows chrome) */
+.brand-row, .app-header, .pane-head { -webkit-user-select: none; user-select: none; }
+.win-controls { display: inline-flex; align-items: center; gap: 2px; margin-left: 2px; flex: none; }
+.pane-head .win-controls { margin-left: auto; }
+.win-btn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 5px; background: transparent; border: 0; color: var(--dim); cursor: pointer; transition: background-color .12s ease, color .12s ease; }
+.win-btn svg { width: 16px; height: 16px; }
+.win-btn:hover { background: var(--surface-hover); color: var(--text); }
+.win-btn:active { background: var(--selected); }
+.win-close:hover { background: var(--danger-fg); color: #fff; }

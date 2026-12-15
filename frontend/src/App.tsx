@@ -10,8 +10,9 @@ import GitPanel from "./GitPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare,
 } from "./icons";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
@@ -128,6 +129,41 @@ function fmtDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}s`;
   return `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+
+const IN_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as any);
+function headerDragStart(e: React.MouseEvent) {
+  if (!IN_TAURI || e.button !== 0) return;
+  if ((e.target as HTMLElement).closest("button, a, input, textarea, select, [data-nodrag]")) return;
+  void getCurrentWindow().startDragging().catch(() => {});
+}
+function headerDragDoubleClick(e: React.MouseEvent) {
+  if (!IN_TAURI) return;
+  if ((e.target as HTMLElement).closest("button, a, input, textarea, select, [data-nodrag]")) return;
+  void getCurrentWindow().toggleMaximize().catch(() => {});
+}
+/** Original-style inline window controls (28px buttons in the header, close hover = destructive). */
+function WindowControls() {
+  const [live, setLive] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    if (!IN_TAURI) return;
+    let alive = true;
+    const update = () => { void getCurrentWindow().isMaximized().then((m) => { if (alive) { setMaximized(m); setLive(true); } }).catch(() => {}); };
+    update();
+    window.addEventListener("resize", update);
+    return () => { alive = false; window.removeEventListener("resize", update); };
+  }, []);
+  if (!live) return null;
+  const win = () => getCurrentWindow();
+  return (
+    <span className="win-controls" data-nodrag onMouseDown={(e) => e.stopPropagation()}>
+      <button className="win-btn" aria-label="Minimize" title="Minimize" onClick={() => void win().minimize().catch(() => {})}><IconMinus /></button>
+      <button className="win-btn" aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => { void win().toggleMaximize().catch(() => {}); window.setTimeout(() => { void win().isMaximized().then(setMaximized).catch(() => {}); }, 80); }}>{maximized ? <IconCopy /> : <IconSquare />}</button>
+      <button className="win-btn win-close" aria-label="Close" title="Close" onClick={() => void win().close().catch(() => {})}><IconX /></button>
+    </span>
+  );
 }
 
 export default function App() {
@@ -454,7 +490,7 @@ export default function App() {
       style={paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 280}px 1fr ${paneWidth}px` } : undefined}
     >
       <aside className="sidebar">
-        <div className="brand-row">
+        <div className="brand-row" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
           <img className="logo-img" src="icon.png" alt="Zcode-Rust" />
           <button className="icon-btn" onClick={goBack} disabled={histIdx <= 0} title="Back"><IconChevronLeft /></button>
           <button className="icon-btn" onClick={goForward} disabled={histIdx >= hist.length - 1} title="Forward"><IconChevronRight /></button>
@@ -522,7 +558,7 @@ export default function App() {
       </aside>
 
       <main className={`main ${empty ? "is-empty" : ""}`}>
-        <header className="app-header">
+        <header className="app-header" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
           <span className="header-title">{sessions.find((s) => s.id === activeId)?.title ?? "New task"}</span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
@@ -549,6 +585,7 @@ export default function App() {
           <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>
           <Tip label="Documentation"><a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a></Tip>
           <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
+          {!paneTab && <WindowControls />}
         </header>
         <div className="messages" key={activeId}>
           {empty && (
@@ -707,7 +744,7 @@ export default function App() {
             }}
           />
           <Tabs value={paneTab} onValueChange={(v) => setPaneTab(v as PaneTab)} className="flex min-h-0 flex-1 flex-col">
-            <div className="pane-head">
+            <div className="pane-head" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
               <TabsList>
                 <TabsTrigger value="files"><IconFolder />Files</TabsTrigger>
                 <TabsTrigger value="terminal"><IconTerminal />Terminal</TabsTrigger>
@@ -719,6 +756,7 @@ export default function App() {
                 <TabsTrigger value="git"><IconGit />Git</TabsTrigger>
               </TabsList>
               <Tip label="Close panel"><button className="icon-btn" onClick={() => setPaneTab(null)} aria-label="Close panel"><IconX /></button></Tip>
+              <WindowControls />
             </div>
             <div className="pane-body">
               <TabsContent value="files"><FileExplorer /></TabsContent>

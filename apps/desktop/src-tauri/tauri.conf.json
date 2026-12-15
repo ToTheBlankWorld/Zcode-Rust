@@ -9,12 +9,31 @@
     "beforeBuildCommand": "npm --prefix ../../frontend run build",
     "frontendDist": "../../../frontend/dist"
   },
-  "app": { "windows": [{ "title": "Zcode-Rust", "width": 1680, "height": 1000 }] },
-  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico", "icons/icon.png"], "createUpdaterArtifacts": false },
+  "app": {
+    "windows": [
+      {
+        "title": "Zcode-Rust",
+        "width": 1680,
+        "height": 1000,
+        "decorations": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "createUpdaterArtifacts": false
+  },
   "plugins": {
     "updater": {
       "active": false,
-      "endpoints": ["https://updates.invalid/zcode/latest.json"],
+      "endpoints": [
+        "https://updates.invalid/zcode/latest.json"
+      ],
       "dialog": false,
       "pubkey": ""
     }

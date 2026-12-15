@@ -36,4 +36,6 @@ export {
   Check as IconCheck,
   Command as IconCommand,
   Bot as IconBot,
+  Minus as IconMinus,
+  Square as IconSquare,
 } from "lucide-react";

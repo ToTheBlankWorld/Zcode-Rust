@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, API_BASE, type SessionSummary } from "./api";
 import McpPanel from "./McpPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
@@ -88,6 +88,8 @@ interface Props {
   model: string;
   onModelChange: (m: string) => void;
   pushToast: (msg: string, kind?: "ok" | "error" | "info") => void;
+  onAfterDataChange?: () => void;
+  onOpenPaneTab?: (tab: string) => void;
 }
 
 export default function SettingsView(props: Props) {
@@ -711,13 +713,33 @@ function RemotePage(props: Props) {
     props.pushToast("Remote device removed");
     await load();
   }
+  async function register() {
+    const name = window.prompt("Remote device name", "This PC");
+    if (!name?.trim()) return;
+    try {
+      await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: name.trim(), workspace: props.workspacePath }) });
+      props.pushToast("Remote device registered");
+      await load();
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+  }
+  async function heartbeat(id: string) {
+    try {
+      await req(`/api/remote/hosts/${id}/heartbeat`, { method: "POST", body: JSON.stringify({}) });
+      props.pushToast("Heartbeat sent");
+      await load();
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+  }
   return (
     <PageCard>
       {hosts.length === 0 && <p className="muted">No remote devices paired. Run another Zcode-Rust instance and register it as a host (remote relay API: <span className="mono">POST /api/remote/hosts</span>), then sessions can execute tool calls on that host.</p>}
+      <div className="settings-actions"><Button size="sm" onClick={() => void register()}>Register this host</Button></div>
       {hosts.map((h) => (
         <div key={h.id} className="tool-row">
           <span>{h.name} <span className="muted mono">{cleanPath(h.workspace ?? "")}</span> · active {h.last_heartbeat ? relTime(h.last_heartbeat) : "never"}</span>
-          <button onClick={() => void remove(h.id)}>remove</button>
+          <span>
+            <button onClick={() => void heartbeat(h.id)}>heartbeat</button>{" "}
+            <button onClick={() => void remove(h.id)}>remove</button>
+          </span>
         </div>
       ))}
     </PageCard>
@@ -846,6 +868,9 @@ function MemoryPage(props: Props) {
   }, []);
   return (
     <PageCard>
+      {props.onOpenPaneTab && (
+        <div className="settings-actions"><Button size="sm" variant="outline" onClick={() => props.onOpenPaneTab?.("files")}>Open in Files pane</Button></div>
+      )}
       {note && <p className="muted">{note}</p>}
       {files.map((f) => (
         <div key={f.path} className="memory-file">
@@ -900,11 +925,25 @@ export const SLASH_COMMANDS: [string, string][] = [
   ["/clear", "Clear the visible conversation (does not delete the stored session)"],
 ];
 function CommandsPage() {
+  const [custom, setCustom] = useState<string[]>([]);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await api.execTool("list_dir", { path: ".zcode/commands" });
+        const entries: string[] = (r.result?.entries ?? []) as string[];
+        setCustom(entries.filter((e) => e.endsWith(".md")).map((e) => e.replace(/\.md$/, "")));
+      } catch { /* no custom commands dir */ }
+    })();
+  }, []);
   return (
     <PageCard>
-      <p className="muted">Type a command in the composer and press Enter. Unknown <span className="mono">/commands</span> show help instead of being sent to the model.</p>
+      <p className="muted">Type a command in the composer and press Enter. Unknown <span className="mono">/commands</span> show help instead of being sent to the model. Drop a Markdown file at <span className="mono">.zcode/commands/&lt;name&gt;.md</span> to define your own — <span className="mono">/name some args</span> sends its contents (with <span className="mono">$ARGUMENTS</span> replaced) as the prompt.</p>
       {SLASH_COMMANDS.map(([cmd, desc]) => (
         <div key={cmd} className="settings-row"><span className="mono">{cmd}</span><span className="muted">{desc}</span></div>
+      ))}
+      {custom.length > 0 && <h3 className="settings-card-title">Custom commands (.zcode/commands)</h3>}
+      {custom.map((c) => (
+        <div key={c} className="settings-row"><span className="mono">/{c}</span><span className="muted">{`.zcode/commands/${c}.md`}</span></div>
       ))}
     </PageCard>
   );
@@ -960,6 +999,16 @@ function SyncPage(props: Props) {
       } catch { /* ignore */ }
     })();
   }, []);
+  const fileRef = useRef<HTMLInputElement>(null);
+  async function importFile(file: File) {
+    try {
+      const parsed = JSON.parse(await file.text());
+      const sessions = (parsed as any).sessions ?? parsed;
+      const r = await req("/api/sessions/import", { method: "POST", body: JSON.stringify({ sessions }) });
+      props.pushToast(`Imported ${r.imported} conversations${r.skipped ? ` (${r.skipped} skipped)` : ""}`);
+      props.onAfterDataChange?.();
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+  }
   async function exportAll() {
     try {
       const list = (await api.sessions()).sessions ?? [];
@@ -984,7 +1033,11 @@ function SyncPage(props: Props) {
           <p className="muted">Sessions, settings, profiles, and approvals live in a local SQLite database{dataDir ? <> at <span className="mono wrap-any">{cleanPath(dataDir)}</span></> : ""}. There is no cloud sync account in the Rust build; export below is the supported way to move or back up conversations.</p>
         </div>
       </div>
-      <div className="settings-actions"><Button onClick={() => void exportAll()}>Export all conversations (JSON)</Button></div>
+      <div className="settings-actions">
+        <Button onClick={() => void exportAll()}>Export all conversations (JSON)</Button>
+        <Button variant="outline" onClick={() => fileRef.current?.click()}>Import conversations…</Button>
+        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
+      </div>
     </PageCard>
   );
 }
@@ -1327,6 +1380,7 @@ function ArchivePage(props: Props) {
     try {
       await req(`/api/sessions/${id}/archive`, { method: "POST", body: JSON.stringify({ archived: archivedFlag }) });
       props.pushToast(archivedFlag ? "Task archived" : "Task restored");
+      props.onAfterDataChange?.();
       await load();
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
@@ -1334,6 +1388,7 @@ function ArchivePage(props: Props) {
     if (!window.confirm("Delete this conversation permanently?")) return;
     await api.deleteSession(id).catch(() => {});
     props.pushToast("Conversation deleted");
+    props.onAfterDataChange?.();
     await load();
   }
   return (

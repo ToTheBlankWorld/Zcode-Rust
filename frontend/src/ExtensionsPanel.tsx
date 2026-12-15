@@ -10,6 +10,7 @@ async function req(path: string, init?: RequestInit): Promise<any> {
 export default function ExtensionsPanel({ section = "all" }: { section?: "all" | "plugins" | "skills" }) {
   const [ext, setExt] = useState<any>(null);
   const [msg, setMsg] = useState("");
+  const [installSource, setInstallSource] = useState("");
 
   async function load() {
     try { setExt((await req("/api/extensions")).extensions); } catch { /* offline */ }
@@ -19,6 +20,15 @@ export default function ExtensionsPanel({ section = "all" }: { section?: "all" |
   async function toggle(kind: string, name: string, enabled: boolean) {
     await req("/api/extensions/toggle", { method: "POST", body: JSON.stringify({ kind, name, enabled: !enabled }) }).catch(() => {});
     await load();
+  }
+  async function install() {
+    if (!installSource.trim()) return;
+    try {
+      const r = await req("/api/extensions/install", { method: "POST", body: JSON.stringify({ source: installSource.trim() }) });
+      setMsg(`installed ${r.installed} -> ${r.path}`);
+      setInstallSource("");
+      await load();
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
   }
   async function viewSkill(name: string) {
     try {
@@ -35,7 +45,7 @@ export default function ExtensionsPanel({ section = "all" }: { section?: "all" |
       <h2>{section === "plugins" ? "Plugins" : section === "skills" ? "Skills" : "Plugins & skills"}</h2>
       {plugins.map((p: any) => (
         <div key={`p-${p.name}`} className="tool-row">
-          <span>plugin {p.name} {p.enabled ? "· on" : "· off"}</span>
+          <span>plugin {p.name} {p.enabled ? "· on" : "· off"}<small className="muted block">{p.version ? `${p.version} · ` : ""}{p.scope ?? ""}{p.permissions?.length ? ` · caps: ${p.permissions.join(", ")}` : ""}{p.tools?.length ? ` · tools: ${p.tools.map((x: any) => x.name).join(", ")}` : ""}{p.hooks?.length ? ` · hooks: ${p.hooks.length}` : ""}</small><small className="muted block mono">{p.path}</small></span>
           <button onClick={() => void toggle("plugin", p.name, p.enabled)}>{p.enabled ? "disable" : "enable"}</button>
         </div>
       ))}
@@ -50,6 +60,14 @@ export default function ExtensionsPanel({ section = "all" }: { section?: "all" |
       ))}
       {plugins.length === 0 && skills.length === 0 && (
         <p className="muted">None discovered. Add <code>.zcode/plugins/&lt;id&gt;/plugin.json</code> or <code>.zcode/skills/&lt;name&gt;/SKILL.md</code> to the workspace.</p>
+      )}
+      {section !== "skills" && (
+        <div className="install-plugin">
+          <label>Install plugin from local folder (must contain plugin.json)
+            <input value={installSource} onChange={(e) => setInstallSource(e.target.value)} placeholder="C:\path\to\my-plugin or ./incoming/my-plugin" />
+          </label>
+          <div className="term-actions"><button onClick={() => void install()} disabled={!installSource.trim()}>Install</button></div>
+        </div>
       )}
       {(ext.diagnostics ?? []).map((d: string, i: number) => <p key={i} className="muted">⚠ {d}</p>)}
       {msg && <pre className="tool-out">{msg}</pre>}

@@ -198,6 +198,7 @@ export default function App() {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedWorked, setExpandedWorked] = useState<Set<number>>(new Set());
   const [votes, setVotes] = useState<Set<string>>(new Set());
+  const [mention, setMention] = useState<{ q: string; items: string[]; idx: number } | null>(null);
   const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-known-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
   const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
@@ -214,6 +215,20 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions, workspacePath]);
+  useEffect(() => {
+    if (!mention) return;
+    const q = mention.q;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const r = await api.execTool("glob", { pattern: q ? `*${q}*` : "*" });
+          const matches: string[] = ((r.result?.matches ?? []) as string[]).slice(0, 8);
+          setMention((cur) => (cur && cur.q === q ? { ...cur, items: matches, idx: 0 } : cur));
+        } catch { /* keep menu empty */ }
+      })();
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [mention?.q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
@@ -365,6 +380,29 @@ export default function App() {
     if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
   }
 
+  function pickMention(item: string) {
+    const el = inputRef.current;
+    const caret = el?.selectionStart ?? input.length;
+    const upto = input.slice(0, caret);
+    const rest = input.slice(caret);
+    const next = upto.replace(/(?:^|\s)@([^\s@]*)$/, (m) => (m.startsWith("@") ? `@${item} ` : ` @${item} `));
+    setInput(next + rest);
+    setMention(null);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }
+
+  async function attachScreenshot() {
+    try {
+      const r = await api.execTool("computer_use", { op: "screenshot" });
+      const path = String(r.result?.path ?? "");
+      if (path) {
+        setInput((cur) => (cur.trim() ? `${cur} @${path} ` : `@${path} `));
+        pushToast(`Screenshot attached: ${path}`);
+        inputRef.current?.focus();
+      }
+    } catch (e: any) { pushToast(String(e?.message ?? e), "error"); }
+  }
+
   function startVoice() {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) { pushToast("Voice input is not available in this webview — type your message instead", "error"); return; }
@@ -383,7 +421,7 @@ export default function App() {
   }
 
   async function send() {
-    const text = input.trim(); if (!text || busy) return;
+    let text = input.trim(); if (!text || busy) return;
     if (text.startsWith("/")) {
       const [rawCmd, ...rest] = text.slice(1).split(/\s+/);
       const arg = rest.join(" ");
@@ -398,8 +436,17 @@ export default function App() {
       if (cmd === "theme") { if (arg === "dark" || arg === "light" || arg === "system") setTheme(arg); else setTheme(theme === "dark" ? "light" : "dark"); return; }
       if (cmd === "model") { if (arg) { setModel(arg); pushToast(`Model: ${arg}`); } else pushToast(model); return; }
       if (cmd === "clear") { setMessages([]); return; }
-      local(`Unknown command /${cmd}. Type /help for available commands.`);
-      return;
+      try {
+        const r = await api.execTool("read_file", { path: `.zcode/commands/${cmd}.md` });
+        const content = String(r.result?.content ?? "");
+        if (!content.trim()) throw new Error("empty");
+        text = content.includes("$ARGUMENTS")
+          ? content.replace(/\$ARGUMENTS/g, arg)
+          : content + (arg ? `\n\n${arg}` : "");
+      } catch {
+        local(`Unknown command /${cmd}. Type /help for available commands.`);
+        return;
+      }
     }
     setInput(""); setBusy(true);
     let sid = activeId;
@@ -407,6 +454,21 @@ export default function App() {
     turnStatsRef.current = { ok: 0, total: 0, files: new Map(), argsById: new Map() };
     turnStartRef.current = Date.now();
     setLastTurn(null);
+    let sentText = text;
+    {
+      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => p.includes("/") || p.includes(".")))];
+      for (const p of paths) {
+        if (/\.(png|jpe?g|gif|webp)$/i.test(p)) {
+          sentText += `\n\n[Attached image: @${p}]`;
+          continue;
+        }
+        try {
+          const r = await api.execTool("read_file", { path: p });
+          const c = String(r.result?.content ?? "");
+          if (c) sentText += `\n\n--- Context from @${p} ---\n${c.slice(0, 8000)}`;
+        } catch { /* missing mention: ignore */ }
+      }
+    }
     setMessages((m) => [...m, { role: "user", content: text }]);
     const ac = new AbortController(); abortRef.current = ac;
     let assistantStarted = false;
@@ -446,7 +508,7 @@ export default function App() {
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
-    try { await streamChat(sid, text, onEvent, ac.signal, model, planMode); }
+    try { await streamChat(sid, sentText, onEvent, ac.signal, model, planMode); }
     catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
     setBusy(false); void refreshSessions();
   }
@@ -606,6 +668,8 @@ export default function App() {
           model={model}
           onModelChange={setModel}
           pushToast={pushToast}
+          onAfterDataChange={() => void refreshSessions()}
+          onOpenPaneTab={(tab) => { setSettingsOpen(false); setPaneTab(tab as PaneTab); }}
         />
       </TooltipProvider>
     );
@@ -654,7 +718,7 @@ export default function App() {
           {projectRows.length > 0 && <div className="task-section-label">Projects</div>}
           {projectRows.map(([ws, list]) => (
             <div key={ws} className="project-group">
-              <div className="project-title"><IconFolder /> {baseName(ws)}</div>
+              <div className="project-title" role="button" tabIndex={0} title={`Open workspace ${cleanPath(ws)}`} onClick={() => void changeWorkspace(ws)} onKeyDown={(e) => { if (e.key === "Enter") void changeWorkspace(ws); }}><IconFolder /> {baseName(ws)}</div>
               {list.map((s) => (
                 <div key={s.id} className={`session-row ${s.id === activeId ? "active" : ""}`} onClick={() => void loadSession(s.id)}>
                   <span className="session-title">{s.title}</span>
@@ -831,11 +895,40 @@ export default function App() {
                 <button type="button" className="icon-btn" title="Add workspace folder" aria-label="Add workspace folder" onClick={() => void changeWorkspace("__custom__")}><IconPlus /></button>
               </div>
             )}
-            <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} rows={2}
+            <textarea ref={inputRef} value={input} onChange={(e) => {
+              const v = e.target.value;
+              setInput(v);
+              const caret = e.target.selectionStart ?? v.length;
+              const m = v.slice(0, caret).match(/(?:^|\s)@([^\s@]*)$/);
+              setMention(m ? { q: m[1], items: [], idx: 0 } : null);
+            }} rows={2}
               placeholder={messages.length ? "Ask for follow-up changes" : "Ask ZCode anything, @ to add context, / for commands or capabilities"}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
+              onKeyDown={(e) => {
+                if (mention && mention.items.length > 0) {
+                  if (e.key === "ArrowDown") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.min(m.idx + 1, m.items.length - 1) } : m)); return; }
+                  if (e.key === "ArrowUp") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.max(m.idx - 1, 0) } : m)); return; }
+                  if ((e.key === "Enter" || e.key === "Tab") && mention.items[mention.idx]) { e.preventDefault(); pickMention(mention.items[mention.idx]); return; }
+                }
+                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+              }} />
+            {mention && mention.items.length > 0 && (
+              <div className="mention-menu" role="listbox" aria-label="File mentions">
+                {mention.items.map((it, ii) => (
+                  <button type="button" key={it} role="option" aria-selected={ii === mention.idx} className={`mention-item mono ${ii === mention.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); pickMention(it); }}>{it}</button>
+                ))}
+              </div>
+            )}
             <div className="composer-row">
-              <button type="button" className="icon-btn" title="Browse files" onClick={() => openPane("files")}><IconPlus /></button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="icon-btn" title="Attach" aria-label="Attach"><IconPlus /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => openPane("files")}>Add files…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void attachScreenshot()}>Take screenshot</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => openPane("terminal")}>Open terminal</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="perm-trigger" data-mode={permissionMode} aria-label="Permission mode">

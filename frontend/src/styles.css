@@ -613,3 +613,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .file-preview-img { display: block; max-width: 100%; margin: 10px; border-radius: 8px; border: 1px solid var(--border); }
 .autom-row { align-items: flex-start; }
 .autom-out { max-height: 260px; }
+
+/* mentions, attach menu, project click, plugin install */
+.mention-menu { display: flex; flex-direction: column; gap: 1px; border-top: 1px solid var(--border); padding-top: 6px; margin-top: 2px; max-height: 190px; overflow-y: auto; animation: rise-in .15s ease both; }
+.mention-item { text-align: left; background: transparent; border: 0; color: var(--dim); font-size: 12.5px; padding: 6px 9px; border-radius: 7px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item:hover { background: var(--surface-hover); color: var(--text); }
+.mention-item.active { background: var(--surface-hover); color: var(--text); }
+.project-title { cursor: pointer; }
+.project-title:hover { color: var(--text); }
+.install-plugin { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 8px; }

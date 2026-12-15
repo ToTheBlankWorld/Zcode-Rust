@@ -2673,7 +2673,7 @@ async fn list_whiteboards(State(st): State<AppState>, headers: HeaderMap) -> imp
             };
             let (strokes, points) = std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{FEFF}')).ok())
                 .map(|v| board_counts(&v))
                 .unwrap_or((0, 0));
             let updated_at = entry
@@ -2707,7 +2707,7 @@ async fn get_whiteboard(
     }
     let path = whiteboard_dir(&st.effective_config().workspace).join(format!("{name}.json"));
     match std::fs::read_to_string(&path) {
-        Ok(text) => match serde_json::from_str::<Value>(&text) {
+        Ok(text) => match serde_json::from_str::<Value>(text.trim_start_matches('\u{FEFF}')) {
             Ok(v) => Json(v).into_response(),
             Err(e) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -3424,6 +3424,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad.status().as_u16(), 400);
+        // BOM-prefixed board files (common from Windows editors) still parse.
+        let bom_dir = dir.join(".zcode/whiteboards");
+        std::fs::create_dir_all(&bom_dir).unwrap();
+        std::fs::write(
+            bom_dir.join("bom.json"),
+            "\u{FEFF}{\"name\":\"bom\",\"strokes\":[[[0.0,0.0],[1.0,1.0]]],\"updated_at\":1}",
+        )
+        .unwrap();
+        let bom: Value = client
+            .get(format!("{base}/api/whiteboards/bom"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bom["strokes"].as_array().unwrap().len(), 1);
         let del = client
             .delete(format!("{base}/api/whiteboards/sketch1"))
             .send()

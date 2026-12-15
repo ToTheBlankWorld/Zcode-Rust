@@ -208,3 +208,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .model-trigger { max-width: 230px; color: var(--dim); }
 .model-trigger:hover { color: var(--text); }
 .model-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* git panel */
+.git-files { display: flex; flex-direction: column; margin-top: 6px; }
+.git-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 8px; }
+.git-row:hover { background: var(--surface-hover); }
+.git-row.active { background: var(--surface); }
+.git-row input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); margin: 0; flex: none; }
+.git-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; border: 0; color: var(--text); font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; text-align: left; cursor: pointer; padding: 2px 0; }
+.git-diff { margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.git-diff-head { padding: 7px 10px; background: var(--surface); font-size: 12px; font-family: ui-monospace, Consolas, monospace; border-bottom: 1px solid var(--border); }
+.git-diff pre { margin: 0; padding: 10px; max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.55; font-family: ui-monospace, Consolas, monospace; }
+.git-diff pre span { display: block; white-space: pre; }
+.diff-add { background: rgba(63, 182, 139, .14); color: #7fd6ae; }
+.diff-del { background: rgba(182, 35, 36, .16); color: #f3a8a8; }
+.diff-hunk { color: var(--faint); }
+.git-commit { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+.git-commit input { flex: 1; }
+.git-checkpoints { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+:root[data-theme="light"] .diff-add { color: #116329; }
+:root[data-theme="light"] .diff-del { color: #b62324; }

@@ -6,10 +6,11 @@ import ExtensionsPanel from "./ExtensionsPanel";
 import CredentialPanel from "./CredentialPanel";
 import UpdatePanel from "./UpdatePanel";
 import FileExplorer from "./FileExplorer";
+import GitPanel from "./GitPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -62,7 +63,7 @@ function renderRich(text: string): React.ReactNode {
   });
   return <div className="rich">{blocks}</div>;
 }
-type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | null;
+type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | "git" | null;
 
 function relTime(ts: number): string {
   const d = Date.now() - ts;
@@ -301,6 +302,7 @@ export default function App() {
       { id: "tools", label: "Open Tools", icon: <IconWrench />, run: () => setPaneTab("tools") },
       { id: "mcp", label: "Open MCP servers", icon: <IconBlocks />, run: () => setPaneTab("mcp") },
       { id: "plugins", label: "Open Plugins & skills", icon: <IconKey />, run: () => setPaneTab("plugins") },
+      { id: "git", label: "Open Git changes", icon: <IconGit />, run: () => setPaneTab("git") },
       { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => setPaneTab("settings") },
       { id: "updates", label: "Check for updates", icon: <IconRefresh />, run: () => setPaneTab("updates") },
       { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? <IconSun /> : <IconMoon />, run: () => setTheme(theme === "dark" ? "light" : "dark") },
@@ -345,6 +347,7 @@ export default function App() {
           <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> <span className="nav-label">Plugins &amp; skills</span></button>
           <button className={`nav-item ${paneTab === "mcp" ? "active" : ""}`} onClick={() => openPane("mcp")}><IconWrench /> <span className="nav-label">MCP servers</span></button>
           <button className={`nav-item ${paneTab === "terminal" ? "active" : ""}`} onClick={() => openPane("terminal")}><IconTerminal /> <span className="nav-label">Terminal</span></button>
+          <button className={`nav-item ${paneTab === "git" ? "active" : ""}`} onClick={() => openPane("git")}><IconGit /> <span className="nav-label">Git changes</span></button>
           <button className="nav-item" onClick={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}><IconCommand /> <span className="nav-label">Command palette</span> <kbd>Ctrl+K</kbd></button>
         </nav>
         <div className="task-head">
@@ -505,6 +508,7 @@ export default function App() {
                 <TabsTrigger value="plugins"><IconKey />Plugins</TabsTrigger>
                 <TabsTrigger value="settings"><IconGear />Settings</TabsTrigger>
                 <TabsTrigger value="updates"><IconRefresh />Updates</TabsTrigger>
+                <TabsTrigger value="git"><IconGit />Git</TabsTrigger>
               </TabsList>
               <Tip label="Close panel"><button className="icon-btn" onClick={() => setPaneTab(null)} aria-label="Close panel"><IconX /></button></Tip>
             </div>
@@ -514,6 +518,7 @@ export default function App() {
               <TabsContent value="mcp"><McpPanel /></TabsContent>
               <TabsContent value="plugins"><ExtensionsPanel /></TabsContent>
               <TabsContent value="updates"><UpdatePanel /></TabsContent>
+              <TabsContent value="git"><GitPanel /></TabsContent>
               <TabsContent value="tools">
                 <section>
                   <h3>Tools</h3>

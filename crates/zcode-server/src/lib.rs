@@ -1505,6 +1505,289 @@ async fn rename_session(
     }
 }
 
+// ----- Git panel API -----
+#[derive(Deserialize)]
+pub struct GitQuery {
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct GitFilesBody {
+    #[serde(default)]
+    pub workspace: Option<String>,
+    pub files: Vec<String>,
+}
+#[derive(Deserialize)]
+pub struct GitCommitBody {
+    #[serde(default)]
+    pub workspace: Option<String>,
+    pub message: String,
+}
+#[derive(Deserialize)]
+pub struct GitCheckpointBody {
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub ref_: Option<String>,
+}
+
+fn git_ws(
+    st: &AppState,
+    ws: Option<&str>,
+) -> std::result::Result<std::path::PathBuf, (StatusCode, Json<Value>)> {
+    let raw = ws.map(|s| s.to_string()).unwrap_or_else(|| {
+        st.effective_config()
+            .workspace
+            .to_string_lossy()
+            .to_string()
+    });
+    let path = std::path::PathBuf::from(raw);
+    let canon = std::fs::canonicalize(&path).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("workspace not found: {e}")})),
+        )
+    })?;
+    if !canon.is_dir() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "workspace is not a directory"})),
+        ));
+    }
+    Ok(canon)
+}
+async fn run_git(ws: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+    let out = tokio::process::Command::new("git")
+        .args(args)
+        .current_dir(ws)
+        .output()
+        .await;
+    match out {
+        Ok(o) => (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            String::from_utf8_lossy(&o.stderr).to_string(),
+        ),
+        Err(e) => (-1, String::new(), e.to_string()),
+    }
+}
+async fn git_status_ep(State(st): State<AppState>, Query(q): Query<GitQuery>) -> impl IntoResponse {
+    let ws = match git_ws(&st, q.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let (code, out, err) = run_git(&ws, &["status", "--porcelain=v1", "--branch"]).await;
+    if code != 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("not a git repository: {}", err.trim())})),
+        )
+            .into_response();
+    }
+    let mut branch = String::new();
+    let mut files = Vec::new();
+    for line in out.lines() {
+        if let Some(b) = line.strip_prefix("## ") {
+            branch = b.trim_end_matches("...origin/main").trim().to_string();
+            if let Some((local, _)) = branch.split_once("...") {
+                branch = local.to_string();
+            }
+            continue;
+        }
+        if line.len() >= 4 {
+            let status = line[..2].trim().to_string();
+            let path = line[3..].trim().trim_matches('"').to_string();
+            files.push(json!({"status": status, "path": path}));
+        }
+    }
+    Json(json!({"workspace": ws.display().to_string(), "branch": branch, "files": files}))
+        .into_response()
+}
+async fn git_diff_ep(State(st): State<AppState>, Query(q): Query<GitQuery>) -> impl IntoResponse {
+    let ws = match git_ws(&st, q.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let file = q.file.unwrap_or_default();
+    if file.is_empty() || file.contains("..") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "file parameter required (no ..)"})),
+        )
+            .into_response();
+    }
+    let (code, out, _err) = run_git(&ws, &["diff", "--", &file]).await;
+    let mut text = out;
+    let mut staged = false;
+    if text.trim().is_empty() {
+        let (c2, out2, _) = run_git(&ws, &["diff", "--cached", "--", &file]).await;
+        if c2 == 0 && !out2.trim().is_empty() {
+            text = out2;
+            staged = true;
+        }
+    }
+    if text.trim().is_empty() {
+        // untracked file: preview its content as additions
+        let target = ws.join(&file);
+        if let Ok(content) = tokio::fs::read_to_string(&target).await {
+            text = content
+                .lines()
+                .map(|l| format!("+{l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
+    let _ = code;
+    Json(json!({"file": file, "staged": staged, "diff": text.chars().take(65_536).collect::<String>()})).into_response()
+}
+async fn git_stage_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<GitFilesBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = match git_ws(&st, body.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let mut args = vec!["add", "--"];
+    args.extend(body.files.iter().map(|s| s.as_str()));
+    let (code, out, err) = run_git(&ws, &args).await;
+    Json(json!({"ok": code == 0, "exit_code": code, "stdout": out, "stderr": err})).into_response()
+}
+
+async fn git_unstage_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<GitFilesBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = match git_ws(&st, body.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let mut args = vec!["restore", "--staged", "--"];
+    args.extend(body.files.iter().map(|s| s.as_str()));
+    let (code, out, err) = run_git(&ws, &args).await;
+    Json(json!({"ok": code == 0, "exit_code": code, "stdout": out, "stderr": err})).into_response()
+}
+async fn git_commit_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<GitCommitBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if body.message.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "commit message required"})),
+        )
+            .into_response();
+    }
+    let ws = match git_ws(&st, body.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let (code, out, err) = run_git(&ws, &["commit", "-m", body.message.trim()]).await;
+    Json(json!({"ok": code == 0, "exit_code": code, "stdout": out, "stderr": err})).into_response()
+}
+async fn git_checkpoints_ep(
+    State(st): State<AppState>,
+    Query(q): Query<GitQuery>,
+) -> impl IntoResponse {
+    let ws = match git_ws(&st, q.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let (code, out, _) = run_git(
+        &ws,
+        &[
+            "for-each-ref",
+            "--sort=-creatordate",
+            "--format=%(refname) %(objectname:short) %(creatordate:iso8601)",
+            "refs/zcode-rust/checkpoints",
+        ],
+    )
+    .await;
+    let checkpoints: Vec<Value> = if code == 0 {
+        out.lines()
+            .filter_map(|l| {
+                let mut parts = l.splitn(3, ' ');
+                let r = parts.next()?;
+                let c = parts.next().unwrap_or("");
+                let d = parts.next().unwrap_or("");
+                Some(json!({"ref": r, "commit": c, "date": d}))
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    Json(json!({"checkpoints": checkpoints})).into_response()
+}
+async fn git_checkpoint_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<GitCheckpointBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = match git_ws(&st, body.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let mut rt = st.runtime();
+    rt.config.permission_mode = zcode_core::PermissionMode::WorkspaceWrite;
+    match rt
+        .execute_tool("git", json!({"op": "checkpoint"}), &ws.to_string_lossy())
+        .await
+    {
+        Ok(v) => Json(json!({"ok": true, "checkpoint": v})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+async fn git_restore_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<GitCheckpointBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let Some(refname) = &body.ref_ else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "ref required"})),
+        )
+            .into_response();
+    };
+    let ws = match git_ws(&st, body.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let mut rt = st.runtime();
+    rt.config.permission_mode = zcode_core::PermissionMode::Full;
+    match rt
+        .execute_tool(
+            "git",
+            json!({"op": "restore_checkpoint", "ref": refname}),
+            &ws.to_string_lossy(),
+        )
+        .await
+    {
+        Ok(v) => Json(json!({"ok": true, "result": v})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -1567,6 +1850,14 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
             get(credential_status).delete(delete_credential),
         )
         .route("/api/providers/health", get(provider_health))
+        .route("/api/git/status", get(git_status_ep))
+        .route("/api/git/diff", get(git_diff_ep))
+        .route("/api/git/stage", post(git_stage_ep))
+        .route("/api/git/unstage", post(git_unstage_ep))
+        .route("/api/git/commit", post(git_commit_ep))
+        .route("/api/git/checkpoints", get(git_checkpoints_ep))
+        .route("/api/git/checkpoint", post(git_checkpoint_ep))
+        .route("/api/git/restore", post(git_restore_ep))
         .route("/api/approvals/pending", get(list_pending_approvals))
         .route("/api/approvals/history", get(approval_history))
         .route("/api/approvals/:id/decide", post(decide_approval))
@@ -2176,6 +2467,102 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .contains("authed task"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn git_panel_endpoints_roundtrip() {
+        let (base, dir) = spawn_test_server("gitpanel").await;
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        assert!(git(&["config", "user.email", "t@example.com"])
+            .status
+            .success());
+        assert!(git(&["config", "user.name", "Tester"]).status.success());
+        std::fs::write(dir.join("f.txt"), "v1\n").unwrap();
+        assert!(git(&["add", "-A"]).status.success());
+        assert!(git(&["commit", "-qm", "initial"]).status.success());
+        std::fs::write(dir.join("f.txt"), "v2\n").unwrap();
+        let client = reqwest::Client::new();
+        let st: Value = client
+            .get(format!("{base}/api/git/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            st["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["path"] == "f.txt"),
+            "status: {st}"
+        );
+        let diff: Value = client
+            .get(format!("{base}/api/git/diff?file=f.txt"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let dtext = diff["diff"].as_str().unwrap();
+        assert!(
+            dtext.contains("-v1") && dtext.contains("+v2"),
+            "diff: {dtext}"
+        );
+        let staged: Value = client
+            .post(format!("{base}/api/git/stage"))
+            .json(&json!({"files": ["f.txt"]}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(staged["ok"], true, "{staged}");
+        let committed: Value = client
+            .post(format!("{base}/api/git/commit"))
+            .json(&json!({"message": "panel commit"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(committed["ok"], true, "{committed}");
+        std::fs::write(dir.join("f.txt"), "v3\n").unwrap();
+        let cp: Value = client
+            .post(format!("{base}/api/git/checkpoint"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cp["ok"], true, "{cp}");
+        assert!(cp["checkpoint"]["ref"]
+            .as_str()
+            .unwrap()
+            .starts_with("refs/zcode-rust/checkpoints/"));
+        let list: Value = client
+            .get(format!("{base}/api/git/checkpoints"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list["checkpoints"].as_array().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

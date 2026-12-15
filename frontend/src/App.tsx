@@ -53,8 +53,15 @@ function renderRich(text: string): React.ReactNode {
       blocks.push(<pre key={`c${si}`} className="code-block">{body.replace(/\n$/, "")}</pre>);
     } else {
       seg.split("\n").forEach((line, li) => {
-        if (/^#{1,6}\s/.test(line)) {
-          blocks.push(<p key={`h${si}-${li}`} className="md-h">{renderInline(line.replace(/^#{1,6}\s/, ""), `h${si}-${li}`)}</p>);
+        const hm = line.match(/^(#{1,6})\s+(.*)$/);
+        const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+        const numbered = line.match(/^\s*(\d+)\.\s+(.*)$/);
+        if (hm) {
+          blocks.push(<p key={`h${si}-${li}`} className={`md-h md-h${Math.min(hm[1].length, 3)}`}>{renderInline(hm[2], `h${si}-${li}`)}</p>);
+        } else if (bullet) {
+          blocks.push(<p key={`p${si}-${li}`} className="md-line md-li">{renderInline(bullet[1], `p${si}-${li}`)}</p>);
+        } else if (numbered) {
+          blocks.push(<p key={`p${si}-${li}`} className="md-line md-li md-num" data-num={`${numbered[1]}.`}>{renderInline(numbered[2], `p${si}-${li}`)}</p>);
         } else if (line.trim() === "") {
           blocks.push(<div key={`b${si}-${li}`} className="md-gap" />);
         } else {
@@ -209,6 +216,7 @@ export default function App() {
   const [histIdx, setHistIdx] = useState(-1);
   const abortRef = useRef<AbortController | null>(null);
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
+  const [expandedWorked, setExpandedWorked] = useState<Set<number>>(new Set());
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
   const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
   const turnStartRef = useRef<number>(0);
@@ -628,7 +636,22 @@ export default function App() {
           ))}
           {messages.map((m, i) => {
             const callArgs = m.toolId ? (messages.find((x) => x.toolId === m.toolId && x.role === "tool_call")?.content ?? "{}") : "{}";
-            if (m.role === "worked") return <p key={i} className="worked-line">Worked for {m.content} <span className="worked-chev">›</span></p>;
+            if (m.role === "worked") {
+              let start = 0;
+              for (let j = i - 1; j >= 0; j--) { if (messages[j].role === "user") { start = j; break; } }
+              const segment = messages.slice(start + 1, i);
+              const calls = segment.filter((x) => x.role === "tool_call").length;
+              const results = segment.filter((x) => x.role === "tool_result");
+              const okCount = results.filter((x) => x.success).length;
+              const files = new Set(segment.filter((x) => x.role === "tool_call" && (x.toolName === "write_file" || x.toolName === "edit_file")).map((x) => { try { return JSON.parse(x.content)?.path ?? ""; } catch { return ""; } }).filter(Boolean));
+              const open = expandedWorked.has(i);
+              return (
+                <div key={i} className="worked-wrap">
+                  <button className="worked-line" aria-expanded={open} onClick={() => setExpandedWorked((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}>Worked for {m.content} <span className="worked-chev">{open ? "⌄" : "›"}</span></button>
+                  {open && <p className="worked-detail">{calls > 0 ? `${okCount}/${results.length} tool calls succeeded` : "No tool calls"}{files.size > 0 ? ` · ${files.size} file${files.size === 1 ? "" : "s"} changed` : ""}</p>}
+                </div>
+              );
+            }
             if (m.role === "tool_call") return <p key={i} className="tool-call-line"><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
             if (m.role === "tool_result") {
               const expanded = expandedTools.has(i);

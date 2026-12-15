@@ -28,8 +28,8 @@ rediscovery on chat turns (cached tools are reused when already connected).
   **0.000 s over 5 s**. Frontend main chunk is 382 KB since rc24
   (Terminal/xterm, Settings, and side-pane panels are lazy-loaded).
 - Release CLI (`zcode-rust doctor`): **14 ms** wall-clock (median of 5).
-- Installer (final source build): `Zcode-Rust_0.1.0-rc28_x64-setup.exe`
-  5,595,396 bytes, SHA-256
-  `13FF73D63F0FB450EC0D6A083D3D97267E0BC3B508DC4D2C9F81EA2309E996AE`
+- Installer (final source build): `Zcode-Rust_0.1.0-rc29_x64-setup.exe`
+  5,602,479 bytes, SHA-256
+  `4E6CD85008BEE992F8FA9BBF3C30227FFC5C8A1C15009132FE00C3AADC471C97`
   (unsigned; verify with `Get-FileHash`). Installed-app live re-test:
   window+backend healthy, idle working set 33.6 MB, idle CPU ~0 over 5 s.

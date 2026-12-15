@@ -545,12 +545,16 @@ export default function App() {
         await refreshSessions();
         const list = (await api.sessions()).sessions;
         if (list[0]) await loadSession(list[0].id);
-        else if (localStorage.getItem("zcode-onboarded") !== "1") {
+        else {
           // Brand-new profile (no sessions yet): welcome with the tour once.
+          // Server settings are authoritative; localStorage is only an
+          // offline fallback (onClose persists both).
           try {
             const st = ((await api.settings()).settings ?? {}) as Record<string, any>;
             if (st.onboarding_done !== true) setTourOpen(true);
-          } catch { /* ignore */ }
+          } catch {
+            if (localStorage.getItem("zcode-onboarded") !== "1") setTourOpen(true);
+          }
         }
       } catch { setStatus("offline — start the Rust server (zcode-rust serve)"); } finally { setBooted(true); }
     })();

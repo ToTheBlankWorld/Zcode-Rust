@@ -121,6 +121,15 @@ impl AppState {
                 }
             }
         }
+        // Settings → Browser Use toggle (`browser_use_enabled=false` removes
+        // the browser_fetch tool from the registry for the turn).
+        if let Ok(Some(v)) = self.store.get_setting("browser_use_enabled") {
+            if v.as_bool() == Some(false) {
+                rt.disable_tools(&std::collections::HashSet::from([
+                    "browser_fetch".to_string()
+                ]));
+            }
+        }
         if let Ok(Some(v)) = self.store.get_setting("personalization") {
             if let Some(text) = v.as_str() {
                 let trimmed: String = text.chars().take(8000).collect();

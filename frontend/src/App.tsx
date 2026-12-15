@@ -16,6 +16,7 @@ import {
 } from "./icons";
 import WindowControls, { headerDragStart, headerDragDoubleClick } from "./WindowControls";
 import SettingsView, { SLASH_COMMANDS, type SettingsPage } from "./SettingsView";
+import { codeLineNumbersEnabled, renderCodeLines } from "./codeHighlight";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
@@ -52,11 +53,12 @@ function renderRich(text: string): React.ReactNode {
   const segments = text.split("```");
   segments.forEach((seg, si) => {
     if (si % 2 === 1) {
-      const body = seg.replace(/^[a-zA-Z0-9_-]*\n/, "").replace(/\n$/, "");
-      const numbered = localStorage.getItem("zcode-code-line-numbers") !== "0";
+      const langMatch = seg.match(/^([a-zA-Z0-9_-]+)\n/);
+      const lang = langMatch ? langMatch[1] : "";
+      const body = (langMatch ? seg.slice(langMatch[0].length) : seg).replace(/\n$/, "");
       blocks.push(
         <pre key={`c${si}`} className="code-block">
-          {numbered ? body.split("\n").map((l, li) => <span key={li} className="code-line"><span className="code-ln">{li + 1}</span>{l}</span>) : body}
+          {renderCodeLines(body, lang, codeLineNumbersEnabled(), `c${si}`)}
         </pre>
       );
     } else {
@@ -213,6 +215,7 @@ export default function App() {
   const [votes, setVotes] = useState<Set<string>>(new Set());
   const [mention, setMention] = useState<{ q: string; items: string[]; idx: number } | null>(null);
   const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-known-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
   const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
   const turnStartRef = useRef<number>(0);
@@ -368,9 +371,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function newSession() {
+  async function newSession(workspaceOverride?: string) {
     try {
-      const { session } = await api.createSession(model);
+      const { session } = await api.createSession(model, workspaceOverride);
       setActiveId(session.id); setMessages([]); setWorkspacePath(session.workspace);
       setHist((h) => [...h.slice(0, histIdx + 1), session.id]); setHistIdx((i) => i + 1);
       await refreshSessions();
@@ -436,6 +439,7 @@ export default function App() {
 
   async function send() {
     let text = input.trim(); if (!text || busy) return;
+    let displayText = text;
     if (text.startsWith("/")) {
       const [rawCmd, ...rest] = text.slice(1).split(/\s+/);
       const arg = rest.join(" ");
@@ -457,6 +461,7 @@ export default function App() {
         text = content.includes("$ARGUMENTS")
           ? content.replace(/\$ARGUMENTS/g, arg)
           : content + (arg ? `\n\n${arg}` : "");
+        void displayText;
       } catch {
         local(`Unknown command /${cmd}. Type /help for available commands.`);
         return;
@@ -483,7 +488,7 @@ export default function App() {
         } catch { /* missing mention: ignore */ }
       }
     }
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    setMessages((m) => [...m, { role: "user", content: displayText }]);
     const ac = new AbortController(); abortRef.current = ac;
     let assistantStarted = false;
     const onEvent = (e: AgentEvent) => {
@@ -640,6 +645,13 @@ export default function App() {
     if (!searchQ) for (const ws of knownWorkspaces) if (!byWs.has(ws)) ordered.push(ws);
     return ordered.map((ws) => [ws, byWs.get(ws) ?? []] as const);
   }, [grouped, knownWorkspaces, searchQ]);
+  const allProjectsCollapsed = projectRows.length > 0 && projectRows.every(([ws]) => collapsedProjects.has(ws));
+  function toggleProject(ws: string) {
+    setCollapsedProjects((prev) => { const n = new Set(prev); if (n.has(ws)) n.delete(ws); else n.add(ws); return n; });
+  }
+  function toggleAllProjects() {
+    setCollapsedProjects(allProjectsCollapsed ? new Set<string>() : new Set(projectRows.map(([ws]) => ws)));
+  }
   const workspaces = useMemo(() => [...new Set([workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean))], [sessions, workspacePath]);
   const empty = messages.length === 0 && pendingApprovals.length === 0;
 
@@ -694,7 +706,7 @@ export default function App() {
     {splash}
     <div
       className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
-      style={paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 280}px 1fr ${paneWidth}px` } : undefined}
+      style={paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 252}px 1fr ${paneWidth}px` } : undefined}
     >
       <aside className="sidebar">
         <div className="brand-row" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
@@ -729,11 +741,23 @@ export default function App() {
           </div>
         )}
         <div className="session-list">
-          {projectRows.length > 0 && <div className="task-section-label">Projects</div>}
+          {projectRows.length > 0 && (
+            <div className="task-section-head">
+              <button type="button" className="task-section-toggle" onClick={toggleAllProjects} aria-expanded={!allProjectsCollapsed}>
+                <IconChevronDown className={allProjectsCollapsed ? "rotate-[-90deg]" : ""} /> Projects
+              </button>
+              <span className="spacer" />
+              <Tip label={allProjectsCollapsed ? "Expand all projects" : "Collapse all projects"}><button type="button" className="icon-btn project-collapse-all" aria-label="Collapse all projects" onClick={toggleAllProjects}><IconChevronDown className={allProjectsCollapsed ? "rotate-[-90deg]" : ""} /></button></Tip>
+            </div>
+          )}
           {projectRows.map(([ws, list]) => (
             <div key={ws} className="project-group">
-              <div className="project-title" role="button" tabIndex={0} title={`Open workspace ${cleanPath(ws)}`} onClick={() => void changeWorkspace(ws)} onKeyDown={(e) => { if (e.key === "Enter") void changeWorkspace(ws); }}><IconFolder /> {baseName(ws)}</div>
-              {list.map((s) => (
+              <div className="project-title">
+                <button type="button" className="project-toggle" onClick={() => toggleProject(ws)} aria-expanded={!collapsedProjects.has(ws)} title={cleanPath(ws)}><IconFolder /> <span>{baseName(ws)}</span></button>
+                <span className="spacer" />
+                <button type="button" className="icon-btn project-new" title="New task in this workspace" aria-label="New task" onClick={() => void newSession(ws)}><IconPlus /></button>
+              </div>
+              {!collapsedProjects.has(ws) && list.map((s) => (
                 <div key={s.id} className={`session-row ${s.id === activeId ? "active" : ""}`} onClick={() => void loadSession(s.id)}>
                   <span className="session-title">{s.title}</span>
                   <span className="session-time">{relTime(s.updated_at)}</span>
@@ -743,7 +767,7 @@ export default function App() {
                   </span>
                 </div>
               ))}
-              {list.length === 0 && <p className="project-empty">No tasks yet.</p>}
+              {!collapsedProjects.has(ws) && list.length === 0 && <p className="project-empty">No tasks yet.</p>}
             </div>
           ))}
           {!booted && (

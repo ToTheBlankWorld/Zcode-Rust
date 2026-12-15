@@ -16,6 +16,34 @@ function statusTone(s: string): "ok" | "rust" | "danger" | "neutral" {
   return "neutral";
 }
 
+function renderDiffLines(diff: string) {
+  const numbered = (() => { try { return localStorage.getItem("zcode-code-line-numbers") !== "0"; } catch { return true; } })();
+  let oldNo = 0;
+  let newNo = 0;
+  return diff.split("\n").map((line, i) => {
+    let cls = "";
+    let oldLabel = "";
+    let newLabel = "";
+    if (line.startsWith("@@")) {
+      const m = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (m) { oldNo = Number(m[1]); newNo = Number(m[2]); }
+      cls = "diff-hunk";
+    } else if (line.startsWith("+") && !line.startsWith("+++")) {
+      cls = "diff-add"; newLabel = String(newNo); newNo += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      cls = "diff-del"; oldLabel = String(oldNo); oldNo += 1;
+    } else if (!line.startsWith("index ") && !line.startsWith("diff ") && !line.startsWith("---") && !line.startsWith("+++")) {
+      oldLabel = String(oldNo); newLabel = String(newNo); oldNo += 1; newNo += 1;
+    }
+    return (
+      <span key={i} className={cls}>
+        {numbered && <><span className="diff-ln">{oldLabel}</span><span className="diff-ln">{newLabel}</span></>}
+        {line}{"\n"}
+      </span>
+    );
+  });
+}
+
 export default function GitPanel() {
   const [branch, setBranch] = useState("");
   const [files, setFiles] = useState<any[]>([]);
@@ -122,9 +150,7 @@ export default function GitPanel() {
       {selected && (
         <div className="git-diff" aria-label={`Diff for ${selected}`}>
           <div className="git-diff-head"><span>{selected}</span></div>
-          <pre>{diff ? diff.split("\n").map((line, i) => (
-            <span key={i} className={line.startsWith("+") && !line.startsWith("+++") ? "diff-add" : line.startsWith("-") && !line.startsWith("---") ? "diff-del" : line.startsWith("@@") ? "diff-hunk" : ""}>{line}{"\n"}</span>
-          )) : <span className="muted">No diff (binary, or staged-clean).</span>}</pre>
+          <pre>{diff ? renderDiffLines(diff) : <span className="muted">No diff (binary, or staged-clean).</span>}</pre>
         </div>
       )}
       <div className="git-commit">

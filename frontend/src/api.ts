@@ -40,7 +40,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => req<any>("/health"),
   sessions: () => req<{ sessions: SessionSummary[] }>("/api/sessions"),
-  createSession: (model?: string) => req<{ session: Session }>("/api/sessions", { method: "POST", body: JSON.stringify({ model }) }),
+  createSession: (model?: string, workspace?: string) => req<{ session: Session }>("/api/sessions", { method: "POST", body: JSON.stringify({ model, workspace }) }),
   getSession: (id: string) => req<{ session: Session }>(`/api/sessions/${id}`),
   deleteSession: (id: string) => req<any>(`/api/sessions/${id}`, { method: "DELETE" }),
   renameSession: (id: string, title: string) => req<any>(`/api/sessions/${id}`, { method: "PUT", body: JSON.stringify({ title }) }),

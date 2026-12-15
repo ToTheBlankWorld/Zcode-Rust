@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, API_BASE } from "./api";
 import { IconFolder } from "./icons";
+import { codeLineNumbersEnabled, renderCodeLines } from "./codeHighlight";
+
+function langFor(path: string): string {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = { rs: "rust", ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript", py: "python", json: "json", md: "markdown", sh: "bash", bash: "bash", toml: "toml", yml: "yaml", yaml: "yaml", css: "css", html: "html", c: "c", cpp: "cpp", go: "go", java: "java" };
+  return map[ext] ?? "";
+}
 
 /** Workspace file browser backed by the real list_dir/read_file tools. */
 export default function FileExplorer() {
@@ -55,7 +62,7 @@ export default function FileExplorer() {
           {preview.image ? (
             <img className="file-preview-img" src={`${API_BASE}/api/files/raw?path=${encodeURIComponent(preview.path)}`} alt={preview.path} />
           ) : (
-            <pre>{preview.text}</pre>
+            <pre>{renderCodeLines(preview.text, langFor(preview.path), codeLineNumbersEnabled(), "file")}</pre>
           )}
         </div>
       )}

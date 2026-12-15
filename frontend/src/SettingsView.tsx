@@ -934,7 +934,7 @@ function HooksPage(props: Props) {
   }
   return (
     <PageCard>
-      <p className="muted">Plugins declare lifecycle hooks in <span className="mono">plugin.json</span> as <span className="mono">{"\"hooks\": [{\"event\": \"on_tool_call\", \"command\": [\"python\", \"hook.py\"]}]}</span> (requires the <span className="mono">exec</span> capability; argv-only, no shell). <span className="mono">on_turn_start</span> fires at the start of every agent turn; <span className="mono">on_tool_call</span> fires before each tool execution and a non-zero exit <strong>vetoes</strong> the call. Hook input arrives as JSON in <span className="mono">ZCODE_HOOK_INPUT</span>.</p>
+      <p className="muted">Plugins declare lifecycle hooks in <span className="mono">plugin.json</span> as <span className="mono">{"hooks: [{event: 'on_tool_call', command: ['python', 'hook.py']}]"}</span> (requires the <span className="mono">exec</span> capability; argv-only, no shell). <span className="mono">on_turn_start</span> fires at the start of every agent turn; <span className="mono">on_tool_call</span> fires before each tool execution and a non-zero exit <strong>vetoes</strong> the call. Hook input arrives as JSON in <span className="mono">ZCODE_HOOK_INPUT</span>.</p>
       {rows.length === 0 && <p className="muted">No hooks declared by enabled plugins in this workspace. Add a plugin under <span className="mono">.zcode/plugins/&lt;id&gt;/plugin.json</span> with <span className="mono">exec</span> permission and a <span className="mono">hooks</span> array.</p>}
       {rows.map((r) => (
         <div key={`${r.plugin}-${r.event}-${r.command.join(" ")}`} className="settings-row">

@@ -91,11 +91,17 @@ function relTime(ts: number): string {
   if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
   return `${Math.floor(d / 86_400_000)}d`;
 }
+const CODE_TO_KEY: Record<string, string> = {
+  BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".",
+  Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`", Backslash: "\\",
+};
 function comboMatches(e: KeyboardEvent, combo: string): boolean {
+  if (!combo) return false;
   const parts = combo.toLowerCase().split("+").filter(Boolean);
-  const key = parts.filter((p) => !["ctrl", "shift", "alt", "meta", "cmd"].includes(p)).join("+");
-  if (!key || e.key.toLowerCase() !== key) return false;
-  if (parts.includes("ctrl") !== e.ctrlKey) return false;
+  const key = parts.filter((p) => !["ctrl", "shift", "alt", "meta", "cmd", "control"].includes(p)).join("+");
+  const keyHit = e.key.toLowerCase() === key || CODE_TO_KEY[e.code] === key;
+  if (!key || !keyHit) return false;
+  if ((parts.includes("ctrl") || parts.includes("control")) !== e.ctrlKey) return false;
   if (parts.includes("shift") !== e.shiftKey) return false;
   if (parts.includes("alt") !== e.altKey) return false;
   if (parts.includes("meta") !== e.metaKey) return false;
@@ -224,6 +230,12 @@ export default function App() {
   const [officeMode, setOfficeMode] = useState(() => localStorage.getItem("zcode-interface-mode") === "office");
   const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
   const [termOpen, setTermOpen] = useState(false);
+  const [fullView, setFullView] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQ, setFindQ] = useState("");
+  const [findIdx, setFindIdx] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [termHeight, setTermHeight] = useState(() => Number(localStorage.getItem("zcode-term-height") ?? 240));
   const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-explicit-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
@@ -257,21 +269,128 @@ export default function App() {
     document.documentElement.dataset.codeWrap = localStorage.getItem("zcode-code-wrap") ?? "nowrap";
   }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  const findMatches = useMemo(() => {
+    const q = findQ.trim().toLowerCase();
+    if (!findOpen || !q) return [] as number[];
+    const out: number[] = [];
+    messages.forEach((m, i) => { if (m.content.toLowerCase().includes(q)) out.push(i); });
+    return out;
+  }, [findOpen, findQ, messages]);
+  useEffect(() => { setFindIdx(0); }, [findQ]);
+  useEffect(() => {
+    if (!findOpen || findMatches.length === 0) return;
+    const target = findMatches[Math.min(findIdx, findMatches.length - 1)];
+    document.querySelector(`[data-msgidx="${target}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [findOpen, findIdx, findMatches]);
 
-  // Keyboard shortcuts: Ctrl+N new task, Esc cancels a running turn.
+  // Keyboard shortcuts (defaults mirror the original's SHORTCUT_COMMANDS;
+  // per-command overrides live in localStorage "zcode-shortcuts").
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.isComposing) return;
       const bindings = currentBindings();
-      if (comboMatches(e, bindings.palette ?? "ctrl+k") || (e.ctrlKey && e.key.toLowerCase() === "p")) { e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0); }
-      else if (comboMatches(e, bindings.newTask ?? "ctrl+n")) { e.preventDefault(); void newSession(); }
-      else if (comboMatches(e, bindings.settings ?? "ctrl+,")) { e.preventDefault(); setSettingsPage("general"); setSettingsOpen(true); }
+      const hit = (id: string, def: string) => {
+        const b = bindings[id];
+        const combo = b === undefined ? def : b;
+        return combo !== "" && comboMatches(e, combo);
+      };
+      const paletteCleared = bindings.palette === "";
+      if (!paletteCleared && (hit("palette", "ctrl+k") || comboMatches(e, "ctrl+shift+p") || (e.ctrlKey && e.key.toLowerCase() === "p"))) {
+        e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0);
+      } else if (hit("settings", "ctrl+,")) {
+        e.preventDefault(); setSettingsPage("general"); setSettingsOpen(true);
+      } else if (hit("findInTask", "ctrl+f")) {
+        e.preventDefault(); setFindOpen(true); window.setTimeout(() => findInputRef.current?.focus(), 30);
+      } else if (hit("toggleSidebar", "ctrl+b")) {
+        e.preventDefault();
+        setSidebarCollapsed((v) => { const nv = !v; localStorage.setItem("zcode-sidebar", nv ? "collapsed" : "expanded"); return nv; });
+      } else if (hit("switchTheme", "ctrl+shift+l")) {
+        e.preventDefault();
+        setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+      } else if (hit("toggleTerminal", "ctrl+j")) {
+        e.preventDefault(); setTermOpen((v) => !v);
+      } else if (hit("toggleSidePane", "ctrl+alt+b")) {
+        e.preventDefault(); setPaneTab((cur) => (cur ? null : "files"));
+      } else if (hit("toggleSidePaneFullView", "ctrl+shift+f")) {
+        e.preventDefault();
+        setFullView((v) => { if (!v) setPaneTab((cur) => cur ?? "files"); return !v; });
+      } else if (hit("previousConversation", "ctrl+shift+[")) {
+        e.preventDefault(); stepTask(-1);
+      } else if (hit("nextConversation", "ctrl+shift+]")) {
+        e.preventDefault(); stepTask(1);
+      } else if (hit("navigateBack", "ctrl+[")) {
+        e.preventDefault(); goBack();
+      } else if (hit("navigateForward", "ctrl+]")) {
+        e.preventDefault(); goForward();
+      } else if (hit("openModelMenu", "ctrl+m")) {
+        e.preventDefault(); setModelMenuOpen((o) => !o);
+      } else if (hit("cycleSessionMode", "ctrl+shift+m")) {
+        e.preventDefault();
+        const order = ["ask", "read_only", "workspace_write", "full"];
+        const next = order[(order.indexOf(permissionMode) + 1) % order.length] ?? "ask";
+        void changePermission(next);
+      } else if (hit("cycleThoughtLevel", "ctrl+t")) {
+        e.preventDefault();
+        const levels = ["low", "medium", "high"];
+        const cur = localStorage.getItem("zcode-thought-level") ?? "medium";
+        const next = levels[(levels.indexOf(cur) + 1) % levels.length];
+        localStorage.setItem("zcode-thought-level", next);
+        void api.saveSettings({ thought_level: next }).catch(() => {});
+        pushToast(`Thought level: ${next}`);
+      } else if (hit("newTask", "ctrl+n")) {
+        e.preventDefault(); void newSession();
+      } else if (hit("openWorkspace", "ctrl+o")) {
+        e.preventDefault(); void changeWorkspace("__custom__");
+      } else if (hit("closeActiveContext", "ctrl+w")) {
+        e.preventDefault();
+        if (paneTab) setPaneTab(null);
+        else if (termOpen) setTermOpen(false);
+        else if (fullView) setFullView(false);
+      } else if (hit("zoomIn", "ctrl+=")) {
+        e.preventDefault(); zoomFont(1);
+      } else if (hit("zoomOut", "ctrl+-")) {
+        e.preventDefault(); zoomFont(-1);
+      } else if (hit("resetZoom", "ctrl+0")) {
+        e.preventDefault(); zoomFont(0);
+      } else if (hit("toggleInterfaceMode", "ctrl+shift+u")) {
+        e.preventDefault(); toggleInterfaceMode();
+      } else if (hit("openOnboarding", "ctrl+shift+o")) {
+        e.preventDefault(); pushToast("Welcome tour isn't included in the Rust build — press Ctrl+K for commands");
+      } else if (hit("toggleVoiceInput", "ctrl+shift+d")) {
+        e.preventDefault(); startVoice();
+      }
       if (e.ctrlKey && e.key === "`") { e.preventDefault(); setTermOpen((v) => !v); }
-      if (e.key === "Escape" && abortRef.current) { void cancel(); }
+      if (e.key === "Escape") {
+        if (document.querySelector(".find-bar")) { setFindOpen(false); }
+        else if (abortRef.current) { void cancel(); }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, model]);
+  }, [activeId, model, sessions, paneTab, termOpen, fullView, permissionMode, officeMode]);
+
+  function zoomFont(delta: number) {
+    const cur = Number(localStorage.getItem("zcode-ui-font-size") ?? 14);
+    const next = delta === 0 ? 14 : Math.max(12, Math.min(18, cur + delta));
+    document.documentElement.style.setProperty("--ui-font-size", `${next}px`);
+    localStorage.setItem("zcode-ui-font-size", String(next));
+    pushToast(`Interface font size: ${next}px`);
+  }
+  function toggleInterfaceMode() {
+    const next = !officeMode;
+    setOfficeMode(next);
+    localStorage.setItem("zcode-interface-mode", next ? "office" : "coding");
+    void api.saveSettings({ interface_mode: next ? "office" : "coding" }).catch(() => {});
+    pushToast(next ? "Office mode: tool-call lines hidden" : "Coding mode: tool activity shown");
+  }
+  function stepTask(dir: 1 | -1) {
+    const list = sessions.filter((s) => !s.archived);
+    const idx = list.findIndex((s) => s.id === activeId);
+    if (idx < 0 || list.length === 0) return;
+    const target = list[Math.max(0, Math.min(list.length - 1, idx + dir))];
+    if (target && target.id !== activeId) void loadSession(target.id);
+  }
 
   const refreshSessions = useCallback(async () => {
     try { setSessions((await api.sessions()).sessions); } catch { /* offline */ }
@@ -713,8 +832,8 @@ export default function App() {
     <TooltipProvider>
     {splash}
     <div
-      className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
-      style={paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 252}px 1fr ${paneWidth}px` } : undefined}
+      className={`shell ${paneTab ? "pane-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${fullView ? "full-view" : ""}`}
+      style={fullView ? { gridTemplateColumns: "1fr" } : paneTab ? { gridTemplateColumns: `${sidebarCollapsed ? 60 : 252}px 1fr ${paneWidth}px` } : undefined}
     >
       <aside className="sidebar">
         <div className="brand-row" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
@@ -829,6 +948,28 @@ export default function App() {
           <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
           {!paneTab && <WindowControls />}
         </header>
+        {findOpen && !empty && (
+          <div className="find-bar" role="search">
+            <IconSearch />
+            <input
+              ref={findInputRef}
+              value={findQ}
+              onChange={(e) => setFindQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (findMatches.length) setFindIdx((i) => e.shiftKey ? (i - 1 + findMatches.length) % findMatches.length : (i + 1) % findMatches.length);
+                }
+              }}
+              placeholder="Find in task…"
+              aria-label="Find in task"
+            />
+            <span className="muted">{findQ ? `${findMatches.length ? Math.min(findIdx + 1, findMatches.length) : 0}/${findMatches.length}` : ""}</span>
+            <button type="button" className="icon-btn" aria-label="Previous match" onClick={() => findMatches.length && setFindIdx((i) => (i - 1 + findMatches.length) % findMatches.length)}><IconChevronLeft /></button>
+            <button type="button" className="icon-btn" aria-label="Next match" onClick={() => findMatches.length && setFindIdx((i) => (i + 1) % findMatches.length)}><IconChevronRight /></button>
+            <button type="button" className="icon-btn" aria-label="Close find" onClick={() => setFindOpen(false)}><IconX /></button>
+          </div>
+        )}
         <div className="messages" key={activeId}>
           {empty && (
             <div className="empty-hero">
@@ -869,12 +1010,12 @@ export default function App() {
             }
             if (m.role === "tool_call") {
               if (officeMode) return null;
-              return <p key={i} className="tool-call-line"><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
+              return <p key={i} className="tool-call-line" data-msgidx={i}><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
             }
             if (m.role === "tool_result") {
               const expanded = expandedTools.has(i);
               return (
-                <div key={i} className="tool-result-line">
+                <div key={i} className="tool-result-line" data-msgidx={i}>
                   <button className="tool-result-head" onClick={() => setExpandedTools((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })} aria-expanded={expanded}>
                     {m.success ? <span className="tool-ok">✓</span> : <span className="tool-fail">✗</span>}
                     <span className="tool-summary">{toolSummary(m.toolName, m.content, callArgs)}</span>
@@ -885,7 +1026,7 @@ export default function App() {
               );
             }
             return (
-              <article key={i} className={`msg group relative ${m.role}`}>
+              <article key={i} className={`msg group relative ${m.role} ${findOpen && findMatches.includes(i) ? "find-hit" : ""}`} data-msgidx={i}>
                 {!(m.role === "assistant" && i === lastAssistantIdx) && <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>}
                 {m.role !== "assistant" && m.role !== "user" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
                 {m.role === "assistant" ? (<>
@@ -1026,7 +1167,7 @@ export default function App() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="spacer" />
-              <DropdownMenu>
+              <DropdownMenu open={modelMenuOpen} onOpenChange={setModelMenuOpen}>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="model-trigger" aria-label="Select model" title={model}>
                     <span className="model-trigger-text">{model}{providerKind === "openai" ? <span className="model-on"> On</span> : null}</span>
@@ -1036,6 +1177,7 @@ export default function App() {
                 <DropdownMenuContent align="end" className="min-w-[260px]">
                   <div className="px-1 pb-1">
                     <input
+                      autoFocus
                       className="model-search"
                       value={modelFilter}
                       onChange={(e) => setModelFilter(e.target.value)}

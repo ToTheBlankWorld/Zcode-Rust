@@ -6,11 +6,12 @@ import WindowControls, { headerDragStart, headerDragDoubleClick } from "./Window
 import {
   IconArchive, IconBack, IconBot, IconBrain, IconChart, IconCursor, IconDatabase,
   IconDevice, IconFolder, IconFolderOpen, IconGit, IconGlobe, IconKeyboard, IconListChecks,
-  IconMonitor, IconMoon, IconPlus, IconRefresh, IconSearch, IconSliders, IconSparkle,
+  IconMonitor, IconMoon, IconChevronRight, IconMore, IconPencil, IconPlus, IconRefresh, IconSearch, IconSliders, IconSparkle,
   IconSun, IconTerminal, IconTrash, IconUser, IconWrench, IconAnchor, IconBox, IconBlocks, IconHelp,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 
 export type SettingsPage =
   | "general" | "appearance" | "models" | "browser" | "computer" | "remote" | "shortcuts"
@@ -897,12 +898,55 @@ function RemotePage(props: Props) {
   );
 }
 
+const SHORTCUT_ROWS: { id: string; label: string; defaults: string[]; scope: string; rebindable: boolean }[] = [
+  { id: "palette", label: "Open Command Center", defaults: ["ctrl+k", "ctrl+shift+p"], scope: "Global", rebindable: true },
+  { id: "settings", label: "Open Settings", defaults: ["ctrl+,"], scope: "Global", rebindable: true },
+  { id: "findInTask", label: "Find in Task", defaults: ["ctrl+f"], scope: "Global", rebindable: true },
+  { id: "toggleSidebar", label: "Toggle Sidebar", defaults: ["ctrl+b"], scope: "Global", rebindable: true },
+  { id: "switchTheme", label: "Toggle Light/Dark Theme", defaults: ["ctrl+shift+l"], scope: "Global", rebindable: true },
+  { id: "toggleTerminal", label: "Toggle Terminal", defaults: ["ctrl+j"], scope: "Global", rebindable: true },
+  { id: "toggleSidePane", label: "Toggle Side Pane", defaults: ["ctrl+alt+b"], scope: "Global", rebindable: true },
+  { id: "toggleSidePaneFullView", label: "Enter or Exit Full View", defaults: ["ctrl+shift+f"], scope: "Global", rebindable: true },
+  { id: "previousConversation", label: "Previous Task", defaults: ["ctrl+shift+["], scope: "Global", rebindable: true },
+  { id: "nextConversation", label: "Next Task", defaults: ["ctrl+shift+]"], scope: "Global", rebindable: true },
+  { id: "navigateBack", label: "Navigate Back", defaults: ["ctrl+["], scope: "Global", rebindable: true },
+  { id: "navigateForward", label: "Navigate Forward", defaults: ["ctrl+]"], scope: "Global", rebindable: true },
+  { id: "openModelMenu", label: "Open Model Menu", defaults: ["ctrl+m"], scope: "Global", rebindable: true },
+  { id: "cycleSessionMode", label: "Cycle Session Mode", defaults: ["ctrl+shift+m"], scope: "Global", rebindable: true },
+  { id: "cycleThoughtLevel", label: "Cycle Thought Level", defaults: ["ctrl+t"], scope: "Global", rebindable: true },
+  { id: "newTask", label: "New Task", defaults: ["ctrl+n"], scope: "Global", rebindable: true },
+  { id: "openWorkspace", label: "Open Workspace", defaults: ["ctrl+o"], scope: "Global", rebindable: true },
+  { id: "closeActiveContext", label: "Close Current Context", defaults: ["ctrl+w"], scope: "Global", rebindable: true },
+  { id: "zoomIn", label: "Zoom In", defaults: ["ctrl+="], scope: "Global", rebindable: true },
+  { id: "zoomOut", label: "Zoom Out", defaults: ["ctrl+-"], scope: "Global", rebindable: true },
+  { id: "resetZoom", label: "Reset Zoom", defaults: ["ctrl+0"], scope: "Global", rebindable: true },
+  { id: "toggleInterfaceMode", label: "Toggle Interface Mode", defaults: ["ctrl+shift+u"], scope: "Global", rebindable: true },
+  { id: "openOnboarding", label: "Open Onboarding", defaults: ["ctrl+shift+o"], scope: "Global", rebindable: true },
+  { id: "toggleVoiceInput", label: "Start or Stop Voice Input", defaults: ["ctrl+shift+d"], scope: "Global", rebindable: true },
+  { id: "composerSend", label: "Send Message", defaults: ["Enter"], scope: "Composer", rebindable: false },
+  { id: "composerInsertNewline", label: "Insert Newline in Composer", defaults: ["Shift+Enter"], scope: "Composer", rebindable: false },
+];
+const CAPTURE_CODE_TO_KEY: Record<string, string> = {
+  BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".",
+  Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`", Backslash: "\\",
+};
+function keycaps(combo: string): string[] {
+  return combo.split("+").filter(Boolean).map((p) => {
+    const l = p.toLowerCase();
+    if (l === "ctrl" || l === "control") return "Ctrl";
+    if (l === "shift") return "Shift";
+    if (l === "alt") return "Alt";
+    if (l === "meta" || l === "cmd") return "Meta";
+    return p.length === 1 ? p.toUpperCase() : p;
+  });
+}
 function ShortcutsPage(props: Props) {
   const [, save] = useSettings();
   const [bindings, setBindings] = useState<Record<string, string>>(() => {
     try { return JSON.parse(localStorage.getItem("zcode-shortcuts") ?? "{}") as Record<string, string>; } catch { return {}; }
   });
   const [capturing, setCapturing] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   useEffect(() => {
     if (!capturing) return;
     const handler = (e: KeyboardEvent) => {
@@ -913,7 +957,7 @@ function ShortcutsPage(props: Props) {
       if (e.altKey) parts.push("alt");
       if (e.shiftKey) parts.push("shift");
       if (e.metaKey) parts.push("meta");
-      parts.push(e.key.toLowerCase());
+      parts.push((CAPTURE_CODE_TO_KEY[e.code] ?? e.key).toLowerCase());
       const combo = parts.join("+");
       const next = { ...bindings, [capturing]: combo };
       setBindings(next);
@@ -925,44 +969,62 @@ function ShortcutsPage(props: Props) {
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
   }, [capturing, bindings, props, save]);
-  const rebindable: { id: string; label: string; def: string }[] = [
-    { id: "newTask", label: "New task", def: "ctrl+n" },
-    { id: "palette", label: "Command palette", def: "ctrl+k" },
-    { id: "settings", label: "Settings", def: "ctrl+," },
-  ];
-  const staticRows: [string, string][] = [
-    ["Ctrl+P", "Command palette (alias)"],
-    ["Ctrl+`", "Toggle bottom terminal"],
-    ["Enter", "Send message"],
-    ["Shift+Enter", "New line in composer"],
-    ["Esc", "Cancel running turn"],
-    ["↑ / ↓ in palette", "Navigate commands"],
-    ["@<query> in composer", "File mention (arrow keys + Enter to pick)"],
-  ];
   function resetAll() {
     setBindings({});
     localStorage.removeItem("zcode-shortcuts");
     void save({ shortcuts: {} });
     props.pushToast("Shortcuts reset to defaults");
   }
+  function clearOne(id: string) {
+    const next = { ...bindings, [id]: "" };
+    setBindings(next);
+    localStorage.setItem("zcode-shortcuts", JSON.stringify(next));
+    void save({ shortcuts: next });
+  }
+  const rows = SHORTCUT_ROWS.filter((r) => !q || r.label.toLowerCase().includes(q.toLowerCase()));
   return (
-    <PageCard>
-      <p className="muted">Click <strong>Rebind</strong>, then press the new combination. Bindings persist locally and in settings, and take effect immediately.</p>
-      {rebindable.map((r) => (
-        <div key={r.id} className="settings-row">
-          <span>{r.label}</span>
-          <span className="cu-inline">
-            <kbd className="kbd-chip">{bindings[r.id] ?? r.def}</kbd>
-            <Button size="sm" variant="outline" onClick={() => setCapturing(r.id)}>{capturing === r.id ? "Press keys…" : "Rebind"}</Button>
-          </span>
-        </div>
-      ))}
-      <div className="settings-actions"><Button size="sm" variant="outline" onClick={resetAll}>Reset all to defaults</Button></div>
-      <h3 className="settings-card-title">Fixed shortcuts</h3>
-      {staticRows.map(([k, desc]) => (
-        <div key={k} className="settings-row"><span>{desc}</span><kbd className="kbd-chip">{k}</kbd></div>
-      ))}
-    </PageCard>
+    <>
+      <div className="shortcuts-head">
+        <Button variant="outline" size="sm" onClick={resetAll}><IconRefresh /> Reset all to defaults</Button>
+        <span className="spacer" />
+        <label className="settings-search shortcuts-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search shortcuts…" aria-label="Search shortcuts" /></label>
+      </div>
+      <div className="settings-card shortcuts-card">
+        <div className="sc-head"><span>Command</span><span>Keybinding</span><span>Scope</span><span>Actions</span></div>
+        {rows.map((r) => {
+          const override = bindings[r.id];
+          const shown = override === undefined ? r.defaults : override === "" ? [] : [override];
+          const isCap = capturing === r.id;
+          return (
+            <div key={r.id} className="sc-row">
+              <span>{r.label}</span>
+              <span className="sc-keys">
+                {isCap ? (
+                  <span className="muted">Press keys…</span>
+                ) : shown.length === 0 ? (
+                  <span className="muted">Unbound</span>
+                ) : (
+                  shown.map((combo, ci) => (
+                    <span key={ci} className="sc-combo">
+                      {keycaps(combo).map((cap, i) => <kbd key={i} className="keycap">{cap}</kbd>)}
+                      {r.rebindable && <button type="button" className="icon-btn sc-edit" aria-label={`Rebind shortcut for "${r.label}"`} onClick={() => setCapturing(r.id)}><IconPencil /></button>}
+                    </span>
+                  ))
+                )}
+                {r.rebindable && shown.length === 0 && <button type="button" className="icon-btn sc-edit" aria-label={`Rebind shortcut for "${r.label}"`} onClick={() => setCapturing(r.id)}><IconPencil /></button>}
+              </span>
+              <span className="muted">{r.scope}</span>
+              <span>
+                {r.rebindable && (
+                  <button type="button" className="icon-btn sc-clear" aria-label={`Clear shortcut for "${r.label}"`} title="Clear shortcut" onClick={() => clearOne(r.id)}><IconTrash /></button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+        {rows.length === 0 && <p className="muted sc-empty">No shortcuts match “{q}”.</p>}
+      </div>
+    </>
   );
 }
 
@@ -1687,20 +1749,39 @@ function WorktreesPage(props: Props) {
 }
 
 function ArchivePage(props: Props) {
+  const [settings, save] = useSettings();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<"updated" | "title">("updated");
+  const [projectFilter, setProjectFilter] = useState("all");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const load = useCallback(async () => {
     try { setSessions((await api.sessions()).sessions ?? []); } catch { /* ignore */ }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const archived = sessions.filter((s) => s.archived);
   const active = sessions.filter((s) => !s.archived);
+  const retentionDays = Number(settings.archive_retention_days ?? 30);
+  const projects = useMemo(() => [...new Set(archived.map((s) => cleanPath(s.workspace)))], [archived]);
+  const groups = useMemo(() => {
+    const filtered = archived.filter((s) =>
+      (!q || s.title.toLowerCase().includes(q.toLowerCase())) &&
+      (projectFilter === "all" || cleanPath(s.workspace) === projectFilter)
+    );
+    const sorted = [...filtered].sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : b.updated_at - a.updated_at);
+    const map = new Map<string, SessionSummary[]>();
+    for (const s of sorted) {
+      const key = cleanPath(s.workspace) || "Unclassified";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(s);
+    }
+    return [...map.entries()];
+  }, [archived, q, sort, projectFilter]);
   async function setArchived(id: string, archivedFlag: boolean) {
-    try {
-      await req(`/api/sessions/${id}/archive`, { method: "POST", body: JSON.stringify({ archived: archivedFlag }) });
-      props.pushToast(archivedFlag ? "Task archived" : "Task restored");
-      props.onAfterDataChange?.();
-      await load();
-    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+    await api.archiveSession(id, archivedFlag).catch(() => {});
+    props.pushToast(archivedFlag ? "Task archived" : "Task restored");
+    props.onAfterDataChange?.();
+    await load();
   }
   async function remove(id: string) {
     if (!window.confirm("Delete this conversation permanently?")) return;
@@ -1709,23 +1790,84 @@ function ArchivePage(props: Props) {
     props.onAfterDataChange?.();
     await load();
   }
+  async function deleteAll(list: SessionSummary[]) {
+    if (!window.confirm(`Permanently delete ${list.length} archived conversation(s)? This cannot be undone.`)) return;
+    for (const s of list) await api.deleteSession(s.id).catch(() => {});
+    props.pushToast("Archived conversations deleted");
+    props.onAfterDataChange?.();
+    await load();
+  }
+  function toggleGroup(key: string) {
+    setCollapsed((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  }
   return (
     <>
       <PageCard>
-        <h3 className="settings-card-title">Archived</h3>
-        {archived.length === 0 && <p className="muted">Nothing archived. Archived tasks leave the task list but keep their full history.</p>}
-        {archived.map((s) => (
-          <div key={s.id} className="settings-row">
-            <span>{s.title} <span className="muted">{relTime(s.updated_at)}</span></span>
-            <span>
-              <Button size="sm" variant="outline" onClick={() => void setArchived(s.id, false)}>Restore</Button>{" "}
-              <Button size="sm" variant="danger" onClick={() => void remove(s.id)}><IconTrash /> Delete</Button>
-            </span>
-          </div>
-        ))}
+        <Row label="Auto-archive old sessions" hint="Periodically archive sessions whose last activity is older than the retention window; pinned and running sessions are never affected.">
+          <SmallSwitch label="Auto-archive old sessions" checked={settings.archive_auto === true} onChange={(v) => void save({ archive_auto: v })} />
+        </Row>
+        <Row label="Archive retention" hint="A session becomes eligible for auto-archive only after its last update is older than this window.">
+          <select className="settings-input" value={String(retentionDays)} onChange={(e) => void save({ archive_retention_days: Number(e.target.value) })} aria-label="Archive retention">
+            <option value={7}>Archive after 7 days</option>
+            <option value={30}>Archive after 30 days</option>
+            <option value={60}>Archive after 60 days</option>
+            <option value={90}>Archive after 90 days</option>
+            <option value={180}>Archive after 180 days</option>
+          </select>
+        </Row>
       </PageCard>
+      <div className="settings-card-head">
+        <h2 className="settings-section-title">Archived sessions</h2>
+        {archived.length > 0 && (
+          <Button size="sm" variant="danger" onClick={() => void deleteAll(archived)}><IconTrash /> Permanently delete all</Button>
+        )}
+      </div>
+      <div className="archive-controls">
+        <label className="settings-search archive-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search archived sessions" aria-label="Search archived sessions" /></label>
+        <span className="muted">Sort by</span>
+        <select className="settings-input" value={sort} onChange={(e) => setSort(e.target.value as "updated" | "title")} aria-label="Sort archived sessions">
+          <option value="updated">Updated time</option>
+          <option value="title">Title</option>
+        </select>
+        <select className="settings-input" value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} aria-label="Filter by project">
+          <option value="all">All projects</option>
+          {projects.map((w) => <option key={w} value={w}>{baseName(w) || w}</option>)}
+        </select>
+      </div>
+      {archived.length === 0 && <p className="muted">No archived sessions. Archive a task from its row menu or the list below.</p>}
+      {groups.map(([ws, list]) => {
+        const key = ws || "Unclassified";
+        const isCollapsed = collapsed.has(key);
+        return (
+          <div key={key} className="archive-group">
+            <div className="archive-group-head">
+              <button type="button" className="archive-group-toggle" onClick={() => toggleGroup(key)} aria-expanded={!isCollapsed}>
+                <IconFolder /> <strong>{ws ? baseName(ws) : "Unclassified"}</strong> <IconChevronRight className={isCollapsed ? "" : "rotate-90"} />
+              </button>
+              <span className="spacer" />
+              <span className="muted">{list.length} session{list.length === 1 ? "" : "s"}</span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><button type="button" className="icon-btn" aria-label="Group actions"><IconMore /></button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => void (async () => { for (const s of list) await api.archiveSession(s.id, false).catch(() => {}); props.onAfterDataChange?.(); await load(); })()}>Restore all</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void deleteAll(list)}>Permanently delete all</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            {!isCollapsed && list.map((s) => (
+              <div key={s.id} className="settings-row archive-row">
+                <span>{s.title} <span className="muted">{relTime(s.updated_at)}</span></span>
+                <span>
+                  <Button size="sm" variant="outline" onClick={() => void setArchived(s.id, false)}>Restore</Button>{" "}
+                  <Button size="sm" variant="danger" onClick={() => void remove(s.id)}><IconTrash /> Delete</Button>
+                </span>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      <h2 className="settings-section-title">Active tasks</h2>
       <PageCard>
-        <h3 className="settings-card-title">Active tasks</h3>
         {active.map((s) => (
           <div key={s.id} className="settings-row">
             <span>{s.title} <span className="muted">{relTime(s.updated_at)}</span></span>

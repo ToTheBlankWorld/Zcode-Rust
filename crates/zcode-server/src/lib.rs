@@ -1902,6 +1902,85 @@ async fn list_models_ep(
     }
 }
 
+#[derive(Deserialize)]
+pub struct RawFileQuery {
+    pub path: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+/// Serve a confined workspace file's raw bytes (e.g. computer_use screenshots
+/// for <img> preview). Extension-based content type; 16 MiB cap.
+async fn get_raw_file(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<RawFileQuery>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = q.workspace.clone().unwrap_or_else(|| {
+        st.effective_config()
+            .workspace
+            .to_string_lossy()
+            .to_string()
+    });
+    let abs = match zcode_tools::confine_path(std::path::Path::new(&ws), &q.path) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": e.to_string()})),
+            )
+                .into_response()
+        }
+    };
+    let meta = match std::fs::metadata(&abs) {
+        Ok(m) if m.is_file() => m,
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "file not found"})),
+            )
+                .into_response()
+        }
+    };
+    if meta.len() > 16 * 1024 * 1024 {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"error": "file too large"})),
+        )
+            .into_response();
+    }
+    let bytes = match std::fs::read(&abs) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+                .into_response()
+        }
+    };
+    let ctype = match abs
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "md" => "text/markdown; charset=utf-8",
+        "txt" | "log" => "text/plain; charset=utf-8",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    ([(axum::http::header::CONTENT_TYPE, ctype)], bytes).into_response()
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -1939,6 +2018,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/sessions/:id/cancel", post(cancel_session))
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
+        .route("/api/files/raw", get(get_raw_file))
         .route(
             "/api/mcp/servers",
             get(list_mcp_servers).post(upsert_mcp_server),
@@ -2703,6 +2783,43 @@ mod tests {
             .filter_map(|m| m.as_str())
             .collect();
         assert!(models.contains(&"mock-1"), "{r}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn raw_file_endpoint_serves_confined_files_only() {
+        let (base, dir) = spawn_test_server("rawfile").await;
+        std::fs::write(dir.join("pic.png"), [137u8, 80, 78, 71, 13, 10]).unwrap();
+        std::fs::write(dir.join("note.txt"), "hello raw").unwrap();
+        let client = reqwest::Client::new();
+        let ok = client
+            .get(format!("{base}/api/files/raw?path=pic.png"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status().as_u16(), 200);
+        assert_eq!(
+            ok.headers().get("content-type").unwrap().to_str().unwrap(),
+            "image/png"
+        );
+        assert_eq!(ok.bytes().await.unwrap().len(), 6);
+        let txt = client
+            .get(format!("{base}/api/files/raw?path=note.txt"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(txt.text().await.unwrap(), "hello raw");
+        let escape = client
+            .get(format!("{base}/api/files/raw?path=../secret.txt"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(escape.status().as_u16(), 400);
+        let missing = client
+            .get(format!("{base}/api/files/raw?path=nope.png"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status().as_u16(), 404);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

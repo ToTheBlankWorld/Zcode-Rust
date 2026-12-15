@@ -107,6 +107,13 @@ pub fn classify_risk(tool: &str, args: &Value) -> (RiskLevel, String) {
     if tool == "browser_fetch" {
         return (RiskLevel::High, "network fetch (SSRF-guarded)".into());
     }
+    if tool == "computer_use" {
+        return (
+            RiskLevel::High,
+            "desktop input injection (moves the real pointer / types into the focused window)"
+                .into(),
+        );
+    }
     match tool {
         "write_file" | "edit_file" => (RiskLevel::Medium, "modifies workspace files".into()),
         "git" => match args.get("op").and_then(|v| v.as_str()).unwrap_or("") {
@@ -1262,6 +1269,247 @@ simple_tool!(BrowserFetchTool, "browser_fetch", "Fetch a public http(s) URL and 
         Ok(json!({"url": final_url, "status": status, "content_type": ctype, "title": title, "truncated": truncated, "text": truncate(&text, 16_384)}))
     });
 
+/// Escape text for System.Windows.Forms.SendKeys (specials in braces).
+fn sendkeys_escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("{ENTER}"),
+            '\t' => out.push_str("{TAB}"),
+            '+' | '^' | '%' | '(' | ')' | '{' | '}' | '[' | ']' => {
+                out.push('{');
+                out.push(c);
+                out.push('}');
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Map a friendly key name ("enter", "f5", "ctrl+l", "a") to a SendKeys token.
+fn key_token(name: &str) -> Result<String> {
+    let raw = name.trim();
+    if raw.is_empty() {
+        return Err(CoreError::InvalidInput("key must not be empty".into()));
+    }
+    if raw.contains('+') {
+        let mut parts = Vec::new();
+        for part in raw.split('+') {
+            parts.push(key_token(part)?);
+        }
+        return Ok(parts.join("+"));
+    }
+    let lower = raw.to_lowercase();
+    let named = match lower.as_str() {
+        "enter" | "return" => Some("{ENTER}"),
+        "tab" => Some("{TAB}"),
+        "esc" | "escape" => Some("{ESC}"),
+        "space" => Some(" "),
+        "backspace" => Some("{BACKSPACE}"),
+        "delete" | "del" => Some("{DELETE}"),
+        "home" => Some("{HOME}"),
+        "end" => Some("{END}"),
+        "pageup" => Some("{PGUP}"),
+        "pagedown" => Some("{PGDN}"),
+        "up" => Some("{UP}"),
+        "down" => Some("{DOWN}"),
+        "left" => Some("{LEFT}"),
+        "right" => Some("{RIGHT}"),
+        _ => None,
+    };
+    if let Some(token) = named {
+        return Ok(token.to_string());
+    }
+    if lower.starts_with('f') {
+        if let Ok(n) = lower[1..].parse::<u32>() {
+            if (1..=12).contains(&n) {
+                return Ok(format!("{{F{n}}}"));
+            }
+        }
+    }
+    if raw.chars().count() == 1 {
+        return Ok(sendkeys_escape(raw));
+    }
+    Err(CoreError::InvalidInput(format!(
+        "unknown key '{name}' (use enter/tab/esc/space/backspace/delete/home/end/pageup/pagedown/up/down/left/right/f1-f12, a single character, or a combo like ctrl+l)"
+    )))
+}
+
+#[cfg(windows)]
+const ZCU_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+switch ($env:ZCU_OP) {
+  'screenshot' {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+    $bmp.Save($env:ZCU_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+    Write-Output ("{0}x{1}" -f $b.Width, $b.Height)
+  }
+  'move' {
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]$env:ZCU_X, [int]$env:ZCU_Y)
+  }
+  'click' {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ZcuMouse { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); }'
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]$env:ZCU_X, [int]$env:ZCU_Y)
+    $down = switch ($env:ZCU_BUTTON) { 'right' { 0x0008 } 'middle' { 0x0020 } default { 0x0002 } }
+    $up = switch ($env:ZCU_BUTTON) { 'right' { 0x0010 } 'middle' { 0x0040 } default { 0x0004 } }
+    [ZcuMouse]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [ZcuMouse]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
+    if ($env:ZCU_DOUBLE -eq '1') {
+      Start-Sleep -Milliseconds 90
+      [ZcuMouse]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 60
+      [ZcuMouse]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
+    }
+  }
+  'type' { [System.Windows.Forms.SendKeys]::SendWait($env:ZCU_TEXT) }
+  'key' { [System.Windows.Forms.SendKeys]::SendWait($env:ZCU_TEXT) }
+  'scroll' {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ZcuWheel { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); }'
+    [ZcuWheel]::mouse_event(0x0800, 0, 0, [uint32][int]$env:ZCU_DELTA, [UIntPtr]::Zero)
+  }
+}
+"#;
+
+#[cfg(windows)]
+async fn zcu_run(envs: &[(&str, String)]) -> Result<String> {
+    let mut cmd = tokio::process::Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", ZCU_SCRIPT]);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output())
+        .await
+        .map_err(|_| CoreError::Timeout("computer_use exceeded 30s".into()))?
+        .map_err(|e| CoreError::Tool(format!("powershell failed to start: {e}")))?;
+    if !out.status.success() {
+        return Err(CoreError::Tool(format!(
+            "computer_use host failed: {}",
+            truncate(&String::from_utf8_lossy(&out.stderr), 500)
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+simple_tool!(ComputerUseTool, "computer_use", "Desktop control (Windows): op screenshot|move|click|type|key|scroll. Screenshot saves a PNG under .zcode/screenshots/ and returns path/size (observation only). move/click/type/key/scroll inject real pointer/keyboard input into the focused window and require Full permission or explicit approval; denied in read-only mode.",
+    obj_schema(json!({"op":{"type":"string","enum":["screenshot","move","click","type","key","scroll"]},"x":{"type":"number"},"y":{"type":"number"},"text":{"type":"string"},"button":{"type":"string","enum":["left","right","middle"]},"double":{"type":"boolean"},"delta":{"type":"number"}}), &["op"]), args, ctx, {
+        ctx.cancel.check()?;
+        let op = arg_str(&args, "op")?;
+        let coord = |name: &str| -> Result<i64> {
+            let v = args
+                .get(name)
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| CoreError::InvalidInput(format!("computer_use op '{op}' requires numeric '{name}'")))?;
+            if !(0.0..=20_000.0).contains(&v) {
+                return Err(CoreError::InvalidInput(format!("coordinate '{name}' out of range: {v}")));
+            }
+            Ok(v.round() as i64)
+        };
+        // Validate everything before any gating or host call.
+        let plan: Value = match op.as_str() {
+            "screenshot" => json!({"op": "screenshot"}),
+            "move" => json!({"op": "move", "x": coord("x")?, "y": coord("y")?}),
+            "click" => {
+                let button = args.get("button").and_then(|v| v.as_str()).unwrap_or("left");
+                if !matches!(button, "left" | "right" | "middle") {
+                    return Err(CoreError::InvalidInput(format!(
+                        "invalid button '{button}' (left|right|middle)"
+                    )));
+                }
+                json!({"op": "click", "x": coord("x")?, "y": coord("y")?, "button": button, "double": args.get("double").and_then(|v| v.as_bool()).unwrap_or(false)})
+            }
+            "type" => {
+                let text = arg_str(&args, "text")?;
+                if text.is_empty() || text.chars().count() > 4000 {
+                    return Err(CoreError::InvalidInput("type requires 1..4000 characters".into()));
+                }
+                json!({"op": "type", "text": text})
+            }
+            "key" => {
+                let key = arg_str(&args, "text")?;
+                json!({"op": "key", "token": key_token(&key)?})
+            }
+            "scroll" => json!({"op": "scroll", "delta": args.get("delta").and_then(|v| v.as_i64()).unwrap_or(-300)}),
+            other => {
+                return Err(CoreError::InvalidInput(format!(
+                    "unknown computer_use op '{other}' (screenshot|move|click|type|key|scroll)"
+                )))
+            }
+        };
+        #[cfg(not(windows))]
+        {
+            let _ = &plan;
+            return Err(CoreError::Tool(
+                "computer_use is only supported on Windows in this build".into(),
+            ));
+        }
+        #[cfg(windows)]
+        {
+            if op != "screenshot" {
+                ctx.require_full_or_approval("computer_use", &args).await?;
+            }
+            let mut envs: Vec<(&str, String)> = vec![("ZCU_OP", op.clone())];
+            let mut shot_path: Option<PathBuf> = None;
+            let mut shot_rel = String::new();
+            match plan["op"].as_str().unwrap_or("") {
+                "screenshot" => {
+                    ctx.require_read()?;
+                    shot_rel = format!(".zcode/screenshots/screenshot-{}.png", now_ms());
+                    let abs = confine_path(&ctx.workspace, &shot_rel)?;
+                    if let Some(parent) = abs.parent() {
+                        std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
+                    }
+                    envs.push(("ZCU_OUT", abs.display().to_string()));
+                    shot_path = Some(abs);
+                }
+                "move" | "click" => {
+                    envs.push(("ZCU_X", plan["x"].to_string()));
+                    envs.push(("ZCU_Y", plan["y"].to_string()));
+                    if plan["op"] == "click" {
+                        envs.push(("ZCU_BUTTON", plan["button"].as_str().unwrap_or("left").to_string()));
+                        envs.push((
+                            "ZCU_DOUBLE",
+                            if plan["double"].as_bool().unwrap_or(false) { "1".into() } else { "0".into() },
+                        ));
+                    }
+                }
+                "type" => envs.push(("ZCU_TEXT", sendkeys_escape(plan["text"].as_str().unwrap_or("")))),
+                "key" => envs.push(("ZCU_TEXT", plan["token"].as_str().unwrap_or("").to_string())),
+                "scroll" => envs.push(("ZCU_DELTA", plan["delta"].to_string())),
+                _ => unreachable!(),
+            }
+            let stdout = zcu_run(&envs).await?;
+            if let Some(audit) = &ctx.audit {
+                audit(json!({"kind": "computer_use", "op": op, "ts": zcode_core::now_ms()}));
+            }
+            return Ok(match plan["op"].as_str().unwrap_or("") {
+                "screenshot" => {
+                    let abs = shot_path.expect("screenshot path");
+                    let bytes = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
+                    let (w, h) = stdout
+                        .split_once('x')
+                        .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)))
+                        .unwrap_or((0, 0));
+                    json!({"op": "screenshot", "path": shot_rel, "width": w, "height": h, "bytes": bytes})
+                }
+                "move" => json!({"op": "move", "x": plan["x"], "y": plan["y"]}),
+                "click" => json!({"op": "click", "x": plan["x"], "y": plan["y"], "button": plan["button"], "double": plan["double"]}),
+                "type" => json!({"op": "type", "chars": plan["text"].as_str().map(|s| s.chars().count()).unwrap_or(0)}),
+                "key" => json!({"op": "key", "token": plan["token"]}),
+                "scroll" => json!({"op": "scroll", "delta": plan["delta"]}),
+                _ => unreachable!(),
+            });
+        }
+    });
+
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: HashMap<String, Arc<dyn Tool>>,
@@ -1313,6 +1561,7 @@ pub fn default_registry() -> ToolRegistry {
     r.register(Arc::new(BashTool));
     r.register(Arc::new(GitTool));
     r.register(Arc::new(BrowserFetchTool));
+    r.register(Arc::new(ComputerUseTool));
     r
 }
 
@@ -1732,6 +1981,53 @@ mod tests {
         assert!(
             blocked.is_err(),
             "file:// redirect must be rejected: {blocked:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn computer_use_validates_and_gates_input() {
+        let dir = std::env::temp_dir().join(format!("zcode-cu-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(dir.clone());
+        let reg = default_registry();
+        assert!(reg.names().iter().any(|n| n == "computer_use"));
+        assert_eq!(
+            super::classify_risk("computer_use", &json!({"op": "click"})).0,
+            RiskLevel::High
+        );
+        // validation errors (before any desktop access)
+        for (args, why) in [
+            (json!({"op": "nope"}), "unknown op"),
+            (json!({"op": "click", "x": 10}), "missing y"),
+            (
+                json!({"op": "click", "x": -1, "y": 10}),
+                "negative coordinate",
+            ),
+            (
+                json!({"op": "click", "x": 10, "y": 10, "button": "sideways"}),
+                "bad button",
+            ),
+            (json!({"op": "type", "text": ""}), "empty type text"),
+            (json!({"op": "key", "text": "hyperdrive"}), "unknown key"),
+        ] {
+            let err = reg.execute("computer_use", args, &ctx).await.unwrap_err();
+            assert!(
+                err.contains("computer_use")
+                    || err.contains("key")
+                    || err.contains("coordinate")
+                    || err.contains("button")
+                    || err.contains("type"),
+                "{why}: {err}"
+            );
+        }
+        // valid input op in Ask mode without an approver must be gated, never executed
+        let err = reg
+            .execute("computer_use", json!({"op": "click", "x": 1, "y": 1}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("requires approval") || err.contains("denied"),
+            "gating: {err}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

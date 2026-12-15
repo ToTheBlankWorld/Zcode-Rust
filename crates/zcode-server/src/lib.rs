@@ -535,6 +535,14 @@ fn image_data_urls(workspace: &str, paths: &[String]) -> Vec<String> {
     };
     let mut out = Vec::new();
     for p in paths.iter().take(4) {
+        // Frontend-rendered images (e.g. whiteboard sketches) arrive as
+        // data URLs directly; cap the encoded size at ~5MB of binary.
+        if p.starts_with("data:image/") {
+            if p.len() <= 7_500_000 {
+                out.push(p.clone());
+            }
+            continue;
+        }
         let mime = match p
             .rsplit('.')
             .next()
@@ -1504,11 +1512,42 @@ async fn credential_status(
     let in_store = st.credentials.get(&provider).ok().flatten().is_some();
     Json(json!({"provider": provider, "present": env_present_for(&provider) || in_store, "in_env": env_present_for(&provider), "in_store": in_store, "store": st.credentials.describe()})).into_response()
 }
-async fn provider_health(State(st): State<AppState>) -> impl IntoResponse {
-    let rt = st.runtime();
-    match rt.provider.health().await {
-        Ok(health) => Json(json!({"provider": rt.provider.name(), "ok": health.ok, "detail": health.detail, "models": health.models})).into_response(),
-        Err(e) => Json(json!({"provider": rt.provider.name(), "ok": false, "detail": e.to_string(), "models": []})).into_response(),
+#[derive(Debug, Default, Deserialize)]
+pub struct HealthQuery {
+    pub kind: Option<String>,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+}
+
+async fn provider_health(
+    State(st): State<AppState>,
+    Query(q): Query<HealthQuery>,
+) -> impl IntoResponse {
+    // With ?kind= (and optional base_url/model) test that specific profile
+    // configuration; otherwise test the active runtime provider.
+    let provider: std::sync::Arc<dyn zcode_provider::ModelProvider> = if q.kind.is_some() {
+        let mut cfg = st.effective_config();
+        if let Some(kind) = &q.kind {
+            cfg.provider = zcode_core::ProviderKind::parse_kind(kind);
+        }
+        if let Some(base) = &q.base_url {
+            cfg.base_url = base.clone();
+        }
+        if let Some(model) = &q.model {
+            cfg.model = model.clone();
+        }
+        build_provider(
+            cfg.provider,
+            &cfg.base_url,
+            credentials::resolve_api_key(&cfg, Some(st.credentials.as_ref())),
+            30,
+        )
+    } else {
+        st.runtime().provider
+    };
+    match provider.health().await {
+        Ok(health) => Json(json!({"provider": provider.name(), "ok": health.ok, "detail": health.detail, "models": health.models})).into_response(),
+        Err(e) => Json(json!({"provider": provider.name(), "ok": false, "detail": e.to_string(), "models": []})).into_response(),
     }
 }
 
@@ -2899,6 +2938,39 @@ async fn delete_whiteboard(
     }
 }
 
+/// Host-header allowlist: only loopback names and RFC1918 address literals
+/// may reach the API. This blocks DNS-rebinding style attacks (a public
+/// hostname resolving to 127.0.0.1) while keeping LAN relay endpoints
+/// (http://192.168.x.x:3030) working. Missing Host (HTTP/1.0 clients) passes.
+fn host_allowed(host: &str) -> bool {
+    let h = host.trim();
+    let hostname = match h.rsplit_once(':') {
+        Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => h,
+    }
+    .trim_matches(|c| c == '[' || c == ']')
+    .to_ascii_lowercase();
+    if hostname == "localhost" || hostname == "host.docker.internal" {
+        return true;
+    }
+    if let Ok(ip) = hostname.parse::<std::net::Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private();
+    }
+    hostname == "::1"
+}
+
+async fn host_guard(
+    req: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if let Some(host) = req.headers().get("host").and_then(|v| v.to_str().ok()) {
+        if !host_allowed(host) {
+            return (StatusCode::MISDIRECTED_REQUEST, "host not allowed").into_response();
+        }
+    }
+    next.run(req).await
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -3014,6 +3086,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/subagents", post(run_subagent_ep))
         .route("/api/subagents/batch", post(run_subagents_ep))
         .layer(cors)
+        .layer(axum::middleware::from_fn(host_guard))
         .with_state(state);
     if let Some(dir) = static_dir {
         if dir.exists() {
@@ -3465,6 +3538,19 @@ mod tests {
         assert_eq!(e2["duplicate"], true);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn host_allowlist_blocks_rebinding_names() {
+        assert!(host_allowed("127.0.0.1:3030"));
+        assert!(host_allowed("localhost:5173"));
+        assert!(host_allowed("[::1]:3030"));
+        assert!(host_allowed("192.168.1.20:3030"));
+        assert!(host_allowed("10.0.0.5:3030"));
+        assert!(host_allowed("host.docker.internal:3030"));
+        assert!(!host_allowed("evil.example.com:3030"));
+        assert!(!host_allowed("8.8.8.8:3030"));
+        assert!(!host_allowed("172.32.0.1:3030"));
     }
 
     #[tokio::test]

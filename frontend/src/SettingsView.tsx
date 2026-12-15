@@ -466,6 +466,8 @@ function ModelsPage(props: Props) {
   const [modelCount, setModelCount] = useState<number | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [testMsg, setTestMsg] = useState("");
+  const [testing, setTesting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -480,7 +482,7 @@ function ModelsPage(props: Props) {
   const profile = profiles.find((p) => selected === `profile:${p.id}`);
 
   useEffect(() => {
-    setLiveModels([]); setModelCount(null);
+    setLiveModels([]); setModelCount(null); setTestMsg("");
     const target = official ?? profile;
     if (!target) return;
     const kind = String(target.kind ?? "openai");
@@ -516,6 +518,23 @@ function ModelsPage(props: Props) {
     setRefreshing(false);
     props.pushToast("Providers refreshed");
   }
+  async function testConnection(kind: string, baseUrl: string, model?: string) {
+    setTesting(true);
+    setTestMsg("Testing connection…");
+    try {
+      const qs = new URLSearchParams({ kind, base_url: baseUrl });
+      if (model) qs.set("model", model);
+      const r = await req(`/api/providers/health?${qs.toString()}`);
+      const msg = r.ok ? `Connected to ${r.provider} — ${r.detail}` : `Connection failed: ${r.detail}`;
+      setTestMsg(msg);
+      props.pushToast(msg, r.ok ? undefined : "error");
+    } catch (e: any) {
+      const msg = `Connection failed: ${String(e?.message ?? e)}`;
+      setTestMsg(msg);
+      props.pushToast(msg, "error");
+    }
+    setTesting(false);
+  }
 
   return (
     <>
@@ -548,7 +567,8 @@ function ModelsPage(props: Props) {
         <div className="models-detail">
           {official && (
             <>
-              <div className="models-detail-head"><span className="provider-icon lg">{official.id === "zai" ? <img src="icon.png" alt="" /> : <IconSparkle />}</span><strong>{official.name}</strong></div>
+              <div className="models-detail-head"><span className="provider-icon lg">{official.id === "zai" ? <img src="icon.png" alt="" /> : <IconSparkle />}</span><strong>{official.name}</strong><span className="spacer" /><Button size="sm" variant="outline" disabled={testing} onClick={() => void testConnection(official.kind, official.baseUrl)}>{testing ? "Testing…" : "Test connection"}</Button></div>
+              {testMsg && <p className="muted models-test-msg">{testMsg}</p>}
               <div className="plan-card">
                 <div className="plan-card-text">
                   <strong>{official.id === "zai" ? "Coding Plan" : "Subscription"}</strong>
@@ -563,8 +583,11 @@ function ModelsPage(props: Props) {
           {profile && (
             <>
               <div className="models-detail-head"><span className="provider-icon lg"><IconBox /></span><strong>{profile.name}</strong>
+                <span className="spacer" />
+                <Button size="sm" variant="outline" disabled={testing} onClick={() => void testConnection(String(profile.kind ?? "openai"), String(profile.base_url ?? ""), profile.model ? String(profile.model) : undefined)}>{testing ? "Testing…" : "Test connection"}</Button>
                 {profile.id === activeId ? <Badge tone="ok">Active</Badge> : <Button size="sm" onClick={() => void activate(profile.id)}>Activate</Button>}
               </div>
+              {testMsg && <p className="muted models-test-msg">{testMsg}</p>}
               <PageCard>
                 <Row label="Kind" hint={profile.kind ?? "—"}><span className="muted mono">{profile.kind}</span></Row>
                 <Row label="Base URL" hint="API endpoint"><span className="muted mono wrap-any">{cleanPath(profile.base_url || "—")}</span></Row>

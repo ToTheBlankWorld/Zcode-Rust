@@ -16,6 +16,7 @@ impl Store {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
+        Self::snapshot_if_stale(path);
         let conn = Connection::open(path).map_err(|e| CoreError::Storage(e.to_string()))?;
         let s = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -23,6 +24,63 @@ impl Store {
         };
         s.migrate()?;
         Ok(s)
+    }
+    /// Before migrations run against a database older than the current
+    /// schema, copy it to `<name>.bak-<now_ms>` (keeping the newest 3).
+    /// Best-effort: any failure is ignored so startup never hard-fails on
+    /// backup problems.
+    fn snapshot_if_stale(path: &Path) {
+        // Highest schema version produced by migrate().
+        const CURRENT: i64 = 2;
+        if path == Path::new(":memory:") {
+            return;
+        }
+        let Ok(meta) = std::fs::metadata(path) else {
+            return;
+        };
+        if meta.len() == 0 {
+            return;
+        }
+        let version = (|| -> Option<i64> {
+            let conn =
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .ok()?;
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0)).ok()
+        })();
+        let Some(v) = version else { return };
+        if v >= CURRENT {
+            return;
+        }
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        let stem = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let dest = parent.join(format!("{stem}.bak-{}", now_ms()));
+        if std::fs::copy(path, &dest).is_err() {
+            return;
+        }
+        // Rotate: keep the newest 3 backups for this database.
+        let prefix = format!("{stem}.bak-");
+        let mut backups: Vec<PathBuf> = std::fs::read_dir(parent)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .map(|n| n.to_string_lossy().starts_with(&prefix))
+                            .unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        backups.sort();
+        for old in backups.iter().take(backups.len().saturating_sub(3)) {
+            let _ = std::fs::remove_file(old);
+        }
     }
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().map_err(|e| CoreError::Storage(e.to_string()))?;
@@ -184,5 +242,42 @@ mod tests {
         assert_eq!(approvals.len(), 1);
         assert_eq!(approvals[0]["tool"], "write_file");
         assert_eq!(approvals[0]["decision"], "allow_once");
+    }
+    #[test]
+    fn stale_schema_db_is_snapshotted_on_open() {
+        let dir = std::env::temp_dir().join(format!("zcode-persist-test-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("zcode-rust.db");
+        {
+            let s = Store::open(&db).unwrap();
+            drop(s);
+        }
+        // Roll the schema version back so the next open looks stale.
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute("PRAGMA user_version = 1", []).unwrap();
+        }
+        let before: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".bak-"))
+            .collect();
+        assert!(before.is_empty());
+        {
+            let _s = Store::open(&db).unwrap();
+        }
+        let after: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".bak-"))
+            .collect();
+        assert_eq!(
+            after.len(),
+            1,
+            "expected one pre-migration snapshot, got {after:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

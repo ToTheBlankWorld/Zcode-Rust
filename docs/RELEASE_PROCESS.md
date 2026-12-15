@@ -59,9 +59,13 @@ release owner provides a code-signing certificate. To sign:
   exercised end to end (check → download → verify → install → relaunch).
 - Signing builds: set `TAURI_SIGNING_PRIVATE_KEY` to the production
   private key file, which lives **outside the repo**
-  (`%USERPROFILE%\.tauri\zcode-rust.key`, passwordless — back it up;
-  losing it breaks future signed updates and would require shipping a
-  new keypair in a release). `createUpdaterArtifacts: true` emits the
+  (`%USERPROFILE%\.tauri\zcode-rust.key`, passwordless). A second copy is
+  kept at `%USERPROFILE%\Documents\Zcode-Rust-Backup\` (created
+  2026-12-16, hash-verified identical) — keep an **off-machine** copy too:
+  losing the key breaks future signed updates and would require shipping
+  a new keypair embedded in a fresh release that existing installs must
+  fetch manually. Prefer `python scripts/release.py` (it resolves this
+  path by default and refuses non-increasing versions). `createUpdaterArtifacts: true` emits the
   `.sig`; attach installer + `.sig` + `latest.json` (version = bundle
   version, `windows-x86_64` signature + download URL, `pub_date`) to the
   GitHub release. **Bump `version` in `tauri.conf.json` every release**

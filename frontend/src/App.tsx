@@ -222,6 +222,24 @@ export default function App() {
   const [toolArg, setToolArg] = useState("{}");
   const [toolOut, setToolOut] = useState("");
   const [pendingApprovals, setPendingApprovals] = useState<any[]>([]);
+  // Screen-reader announcements for completed replies and approval requests.
+  const [announce, setAnnounce] = useState("");
+  const prevBusyRef = useRef(false);
+  const prevApprovalsRef = useRef(0);
+  useEffect(() => {
+    if (prevBusyRef.current && !busy) {
+      const last = [...messages].reverse().find((m) => m.role === "assistant");
+      if (last?.content) setAnnounce(`Assistant replied: ${last.content.slice(0, 200)}`);
+    }
+    prevBusyRef.current = busy;
+  }, [busy, messages]);
+  useEffect(() => {
+    if (pendingApprovals.length > prevApprovalsRef.current && pendingApprovals.length > 0) {
+      const a = pendingApprovals[pendingApprovals.length - 1];
+      setAnnounce(`Approval needed: ${String(a.tool_name ?? a.name ?? a.tool ?? "tool call")}`);
+    }
+    prevApprovalsRef.current = pendingApprovals.length;
+  }, [pendingApprovals]);
   const [paneTab, setPaneTab] = useState<PaneTab>(null);
   const [paneWidth, setPaneWidth] = useState(() => Number(localStorage.getItem("zcode-pane-width") ?? 372));
   const [searchQ, setSearchQ] = useState("");
@@ -578,6 +596,17 @@ export default function App() {
             if (localStorage.getItem("zcode-onboarded") !== "1") setTourOpen(true);
           }
         }
+        // Silent background update check (desktop only, at most daily):
+        // toast when a newer signed release exists; never auto-installs.
+        try {
+          const lastCheck = Number(localStorage.getItem("zcode-last-update-check") ?? 0);
+          if ((window as any).__TAURI__ && Date.now() - lastCheck > 86_400_000) {
+            localStorage.setItem("zcode-last-update-check", String(Date.now()));
+            const { check } = await import("@tauri-apps/plugin-updater");
+            const upd = await check();
+            if (upd) pushToast(`Update available: v${upd.version} — open the Updates pane to install`);
+          }
+        } catch { /* offline or browser build: stay silent */ }
       } catch { setStatus("offline — start the Rust server (zcode-rust serve)"); } finally { setBooted(true); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -733,7 +762,34 @@ export default function App() {
                 }
               }
             }
-            sentText += `\n\n--- Whiteboard ${m[1]} ---\n${strokes.length} strokes, ${points} points, bounds x:[${minX.toFixed(2)}..${maxX.toFixed(2)}] y:[${minY.toFixed(2)}..${maxY.toFixed(2)}] (normalized 0..1)`;
+            sentText += `\n\n--- Whiteboard ${m[1]} ---\n${strokes.length} strokes, ${points} points, bounds x:[${minX.toFixed(2)}..${maxX.toFixed(2)}] y:[${minY.toFixed(2)}..${maxY.toFixed(2)}] (normalized 0..1). The sketch itself is attached as an image.`;
+            // Render the sketch to a PNG data URL so vision-capable models see it.
+            try {
+              const cv = document.createElement("canvas");
+              cv.width = 900; cv.height = 560;
+              const ctx = cv.getContext("2d");
+              if (ctx) {
+                ctx.fillStyle = "#2b2b2b";
+                ctx.fillRect(0, 0, cv.width, cv.height);
+                ctx.strokeStyle = "#e8e8e8";
+                ctx.lineWidth = 3;
+                ctx.lineCap = "round";
+                ctx.lineJoin = "round";
+                for (const s of strokes) {
+                  if (!Array.isArray(s) || s.length === 0) continue;
+                  ctx.beginPath();
+                  const first = s[0] as any;
+                  ctx.moveTo(Number(first?.[0] ?? 0) * cv.width, Number(first?.[1] ?? 0) * cv.height);
+                  for (let i = 1; i < s.length; i++) {
+                    const pt = s[i] as any;
+                    ctx.lineTo(Number(pt?.[0] ?? 0) * cv.width, Number(pt?.[1] ?? 0) * cv.height);
+                  }
+                  if (s.length === 1) ctx.lineTo(Number(first?.[0] ?? 0) * cv.width + 0.1, Number(first?.[1] ?? 0) * cv.height);
+                  ctx.stroke();
+                }
+                imagePaths.push(cv.toDataURL("image/png"));
+              }
+            } catch { /* canvas unavailable: stats text above still applies */ }
           }
         } catch { /* unknown board: ignore */ }
       }
@@ -1604,6 +1660,7 @@ export default function App() {
       )}
     </div>
     <OnboardingTour open={tourOpen} onClose={() => { setTourOpen(false); localStorage.setItem("zcode-onboarded", "1"); void api.saveSettings({ onboarding_done: true }).catch(() => {}); }} />
+    <div className="sr-only" aria-live="polite">{announce}</div>
     <Toaster toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
       <DialogContent className="p-0 overflow-hidden" aria-describedby={undefined}>

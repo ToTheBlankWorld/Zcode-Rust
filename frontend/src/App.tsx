@@ -42,6 +42,17 @@ const SLASH_SECTION_EMPTY: Record<string, string> = {
   Skills: "No matching skills",
   Agents: "No matching agents",
 };
+type MentionCat = "Files" | "Skills" | "Agents" | "Sessions";
+const MENTION_CATS: { id: MentionCat; desc: string; empty: string }[] = [
+  { id: "Files", desc: "Search workspace files and insert a reference", empty: "No matching files" },
+  { id: "Skills", desc: "Insert a skill's instructions into the prompt", empty: "No matching skills" },
+  { id: "Agents", desc: "Prompt as a built-in subagent", empty: "No matching agents" },
+  { id: "Sessions", desc: "Type to search recent sessions", empty: "No recent sessions match" },
+];
+const AGENT_INSTRUCTIONS: Record<string, string> = {
+  "general-purpose": "You are operating as the general-purpose agent: research complex questions, search for code, and execute multi-step tasks end to end.",
+  explore: "You are Explore, a read-only search agent. Search broadly and report findings with file references. Do not modify anything.",
+};
 
 /** Minimal safe Markdown for assistant text: fenced code blocks, **bold**,
  *  `inline code`, and #-headings. Renders React nodes only (no raw HTML),
@@ -239,7 +250,8 @@ export default function App() {
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedWorked, setExpandedWorked] = useState<Set<number>>(new Set());
   const [votes, setVotes] = useState<Set<string>>(new Set());
-  const [mention, setMention] = useState<{ q: string; items: string[]; idx: number } | null>(null);
+  const [mention, setMention] = useState<{ q: string; cat: MentionCat | null; idx: number } | null>(null);
+  const [mentionFiles, setMentionFiles] = useState<string[]>([]);
   const [slashMenu, setSlashMenu] = useState<{ items: SlashItem[]; idx: number; query: string } | null>(null);
   const [slashSkills, setSlashSkills] = useState<{ name: string; desc: string }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
@@ -317,7 +329,7 @@ export default function App() {
       try {
         const r = await api.execTool("glob", { pattern: q ? `*${q}*` : "*" });
         const matches: string[] = ((r.result?.matches ?? r.matches ?? []) as unknown[]).map(String);
-        if (!cancelled) setMention((m) => (m && m.q === q ? { ...m, items: matches.slice(0, 8), idx: 0 } : m));
+        if (!cancelled) setMentionFiles(matches.slice(0, 8));
       } catch { /* leave the menu empty */ }
     }, 120);
     return () => { cancelled = true; window.clearTimeout(t); };
@@ -508,7 +520,7 @@ export default function App() {
         setModel(String(cfg.config?.model ?? "mock-1"));
         setBaseUrl(String(cfg.config?.base_url ?? ""));
         setPermissionMode(String(cfg.config?.permission_mode ?? "ask"));
-        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); if (st0.interface_mode === "office") { setOfficeMode(true); localStorage.setItem("zcode-interface-mode", "office"); } if (st0.computer_use_enabled === true) { localStorage.setItem("zcode-cu-enabled", "1"); setCuEnabled(true); } if (Array.isArray(st0.removed_workspaces)) { const rw = st0.removed_workspaces.map(String); setRemovedWorkspaces(rw); localStorage.setItem("zcode-removed-workspaces", JSON.stringify(rw)); } } catch { /* ignore */ }
+        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); if (st0.interface_mode === "office") { setOfficeMode(true); localStorage.setItem("zcode-interface-mode", "office"); } if (st0.computer_use_enabled === true) { localStorage.setItem("zcode-cu-enabled", "1"); setCuEnabled(true); } if (Array.isArray(st0.removed_workspaces)) { const rw = st0.removed_workspaces.map(String); setRemovedWorkspaces(rw); localStorage.setItem("zcode-removed-workspaces", JSON.stringify(rw)); } if (st0.shortcuts && typeof st0.shortcuts === "object") { try { const cur = JSON.parse(localStorage.getItem("zcode-shortcuts") ?? "{}"); if (!cur || Object.keys(cur).length === 0) localStorage.setItem("zcode-shortcuts", JSON.stringify(st0.shortcuts)); } catch { localStorage.setItem("zcode-shortcuts", JSON.stringify(st0.shortcuts)); } } } catch { /* ignore */ }
         setWorkspacePath(String(cfg.config?.workspace ?? ""));
         setTools((await api.tools()).tools);
         try {
@@ -554,12 +566,12 @@ export default function App() {
     if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
   }
 
-  function pickMention(item: string) {
+  function pickMention(insert: string) {
     const el = inputRef.current;
     const caret = el?.selectionStart ?? input.length;
     const upto = input.slice(0, caret);
     const rest = input.slice(caret);
-    const next = upto.replace(/(?:^|\s)@([^\s@]*)$/, (m) => (m.startsWith("@") ? `@${item} ` : ` @${item} `));
+    const next = upto.replace(/(?:^|\s)@([^\s@]*)$/, (m) => (m.startsWith("@") ? `${insert} ` : ` ${insert} `));
     setInput(next + rest);
     setMention(null);
     window.setTimeout(() => inputRef.current?.focus(), 0);
@@ -638,7 +650,27 @@ export default function App() {
     setLastTurn(null);
     let sentText = text;
     {
-      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => p.includes("/") || p.includes(".")))];
+      // Structured mention tokens from the @ panel: skills, agents, sessions.
+      for (const m of text.matchAll(/@skill:([A-Za-z0-9._-]+)/g)) {
+        try {
+          const r = await (await fetch(`${API_BASE}/api/extensions/skills/${encodeURIComponent(m[1])}`)).json();
+          if (r?.content) sentText += `\n\n--- Skill ${m[1]} ---\n${String(r.content).slice(0, 8000)}`;
+        } catch { /* unknown skill: ignore */ }
+      }
+      for (const m of text.matchAll(/@agent:([a-z-]+)/g)) {
+        const ins = AGENT_INSTRUCTIONS[m[1]];
+        if (ins) sentText += `\n\n[Agent instruction — ${m[1]}]\n${ins}`;
+      }
+      for (const m of text.matchAll(/@session:([0-9a-fA-F-]{8,})/g)) {
+        try {
+          const { session } = await api.getSession(m[1]);
+          const lines = (session.messages as any[])
+            .filter((x) => x.role === "user" || x.role === "assistant")
+            .map((x) => `${x.role}: ${String(x.content ?? "").slice(0, 2000)}`);
+          if (lines.length) sentText += `\n\n--- Context from session "${session.title}" ---\n${lines.join("\n").slice(0, 8000)}`;
+        } catch { /* unknown session: ignore */ }
+      }
+      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|session):/.test(p)))];
       for (const p of paths) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(p)) {
           sentText += `\n\n[Attached image: @${p}]`;
@@ -841,6 +873,12 @@ export default function App() {
   }
   const workspaces = useMemo(() => [...new Set([workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean))], [sessions, workspacePath]);
   const empty = messages.length === 0 && pendingApprovals.length === 0;
+  // @-mention rows for the active category (root shows category rows instead).
+  const mentionRows: { label: string; insert: string; desc?: string }[] = !mention || !mention.cat ? [] :
+    mention.cat === "Files" ? mentionFiles.map((f) => ({ label: f, insert: `@${f}` })) :
+    mention.cat === "Skills" ? slashSkills.filter((s) => !mention.q || s.name.toLowerCase().includes(mention.q.toLowerCase()) || s.desc.toLowerCase().includes(mention.q.toLowerCase())).map((s) => ({ label: s.name, insert: `@skill:${s.name}`, desc: s.desc })) :
+    mention.cat === "Agents" ? SLASH_AGENTS.filter((a) => !mention.q || a.name.toLowerCase().includes(mention.q.toLowerCase())).map((a) => ({ label: a.name, insert: `@agent:${a.name}`, desc: a.desc })) :
+    sessions.filter((s) => !s.archived && (!mention.q || s.title.toLowerCase().includes(mention.q.toLowerCase()) || s.workspace.toLowerCase().includes(mention.q.toLowerCase()))).slice(0, 8).map((s) => ({ label: s.title, insert: `@session:${s.id}`, desc: `${baseName(s.workspace)} · ${relTime(s.updated_at)}` }));
 
   const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
 
@@ -1166,7 +1204,7 @@ export default function App() {
               setInput(v);
               const caret = e.target.selectionStart ?? v.length;
               const m = v.slice(0, caret).match(/(?:^|\s)@([^\s@]*)$/);
-              setMention(m ? { q: m[1], items: [], idx: 0 } : null);
+              setMention(m ? { q: m[1], cat: null, idx: 0 } : null);
               const sm = v.match(/^\/([^\s]*)$/);
               if (sm) {
                 const q = sm[1].toLowerCase();
@@ -1190,10 +1228,21 @@ export default function App() {
                   if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); setInput(`/${slashMenu.items[slashMenu.idx].name} `); setSlashMenu(null); inputRef.current?.focus(); return; }
                   if (e.key === "Escape") { setSlashMenu(null); return; }
                 }
-                if (mention && mention.items.length > 0) {
-                  if (e.key === "ArrowDown") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.min(m.idx + 1, m.items.length - 1) } : m)); return; }
+                if (mention) {
+                  const rowCount = mention.cat === null ? MENTION_CATS.length : mentionRows.length;
+                  if (e.key === "ArrowDown") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.min(m.idx + 1, Math.max(0, rowCount - 1)) } : m)); return; }
                   if (e.key === "ArrowUp") { e.preventDefault(); setMention((m) => (m ? { ...m, idx: Math.max(m.idx - 1, 0) } : m)); return; }
-                  if ((e.key === "Enter" || e.key === "Tab") && mention.items[mention.idx]) { e.preventDefault(); pickMention(mention.items[mention.idx]); return; }
+                  if (e.key === "Escape") { e.preventDefault(); setMention((m) => (m ? (m.cat ? { ...m, cat: null, idx: 0 } : null) : m)); return; }
+                  if (e.key === "Enter" || e.key === "Tab") {
+                    e.preventDefault();
+                    if (mention.cat === null) {
+                      const c = MENTION_CATS[mention.idx];
+                      if (c) setMention((m) => (m ? { ...m, cat: c.id, idx: 0 } : m));
+                    } else if (mentionRows[mention.idx]) {
+                      pickMention(mentionRows[mention.idx].insert);
+                    }
+                    return;
+                  }
                 }
                 { // Composer-scope shortcuts (rebindable in Settings → Keyboard Shortcuts)
                   const b = currentBindings();
@@ -1246,11 +1295,38 @@ export default function App() {
                 )}
               </div>
             )}
-            {mention && mention.items.length > 0 && (
-              <div className="mention-menu" role="listbox" aria-label="File mentions">
-                {mention.items.map((it, ii) => (
-                  <button type="button" key={it} role="option" aria-selected={ii === mention.idx} className={`mention-item mono ${ii === mention.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); pickMention(it); }}>{it}</button>
-                ))}
+            {mention && (
+              <div className="mention-menu slash" role="listbox" aria-label="Mention">
+                {mention.cat === null ? (
+                  <>
+                    <div className="slash-list">
+                      {MENTION_CATS.map((c, ii) => (
+                        <button type="button" key={c.id} role="option" aria-selected={ii === mention.idx} className={`mention-item slash-item ${ii === mention.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setMention((m) => (m ? { ...m, cat: c.id, idx: 0 } : m)); inputRef.current?.focus(); }}>
+                          <span className="slash-label">{c.id}</span>
+                          <span className="mention-desc">{c.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="slash-foot"><IconInfo /> <span>Type to search files, skills, agents, or conversations</span></div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mention-cat-head">
+                      <button type="button" className="mention-back" onMouseDown={(e) => { e.preventDefault(); setMention((m) => (m ? { ...m, cat: null, idx: 0 } : m)); inputRef.current?.focus(); }}><IconChevronLeft /> Back to categories</button>
+                      <span className="mention-cat-title">{mention.cat}</span>
+                    </div>
+                    <div className="slash-list">
+                      {mentionRows.length === 0 ? (
+                        <div className="slash-empty">{MENTION_CATS.find((c) => c.id === mention.cat)?.empty ?? "No matching mention results"}</div>
+                      ) : mentionRows.map((row, ii) => (
+                        <button type="button" key={`${mention.cat}-${row.insert}`} role="option" aria-selected={ii === mention.idx} className={`mention-item slash-item mono ${ii === mention.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); pickMention(row.insert); }}>
+                          <span className="slash-label">{row.label}</span>
+                          {row.desc && <span className="mention-desc">{row.desc}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
             <div className="composer-row">

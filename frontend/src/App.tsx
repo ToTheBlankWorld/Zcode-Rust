@@ -308,6 +308,21 @@ export default function App() {
   useEffect(() => {
     if (slashMenu) document.querySelector(".mention-item.slash-item.active")?.scrollIntoView({ block: "nearest" });
   }, [slashMenu]);
+  // Populate the @ file-mention menu from a live workspace glob search.
+  useEffect(() => {
+    if (!mention) return;
+    const q = mention.q;
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      try {
+        const r = await api.execTool("glob", { pattern: q ? `*${q}*` : "*" });
+        const matches: string[] = ((r.result?.matches ?? r.matches ?? []) as unknown[]).map(String);
+        if (!cancelled) setMention((m) => (m && m.q === q ? { ...m, items: matches.slice(0, 8), idx: 0 } : m));
+      } catch { /* leave the menu empty */ }
+    }, 120);
+    return () => { cancelled = true; window.clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mention?.q, workspacePath]);
   useEffect(() => {
     if (!findOpen || findMatches.length === 0) return;
     const target = findMatches[Math.min(findIdx, findMatches.length - 1)];
@@ -1057,7 +1072,7 @@ export default function App() {
               }
               return (
                 <div key={i} className="worked-wrap">
-                  <button className="worked-line" aria-expanded={open} onClick={() => setExpandedWorked((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}>Worked for {m.content} <span className="worked-chev">{open ? "⌄" : "›"}</span></button>
+                  <button className="worked-line" aria-expanded={open} aria-label={`Worked for ${m.content}`} onClick={() => setExpandedWorked((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}>Worked for {m.content} <span className="worked-chev">{open ? "⌄" : "›"}</span></button>
                   {open && !hasSteps && <p className="worked-detail">No tool calls in this turn</p>}
                 </div>
               );

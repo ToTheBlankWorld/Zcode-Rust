@@ -4,11 +4,10 @@ Methodology: measure with the real binary on the development machine
 (Windows, Rust 1.100 stable, debug builds unless noted). Numbers below are
 from this session's executions — re-measure before quoting elsewhere.
 
-- Test suite: full `cargo test --workspace --all-features` — 60 tests pass;
-  wall-clock ~6.1 s including cargo overhead on this machine (debug build).
-  PTY/watcher tests are the slowest individual cases.
-- CLI startup: `zcode-rust doctor` (already-built debug binary) completes
-  in ~18 ms wall-clock measured with a stopwatch on this machine.
+- Test suite: full `cargo test --workspace --all-features` — 71 tests pass
+  on this machine. PTY/watcher tests are the slowest individual cases.
+- CLI startup: release `zcode-rust doctor` — 15 ms wall-clock (median of
+  5 direct binary runs, this session).
 - Server startup: `zcode-rust serve` binds within ~1s of launch (debug);
   `/health` then answers immediately.
 - Streaming: mock-provider deltas are forwarded over an mpsc channel with
@@ -22,13 +21,13 @@ in the agent loop (full history each turn), single-Mutex SQLite access
 (serializes concurrent subagent persistence), and per-request MCP tool
 rediscovery on chat turns (cached tools are reused when already connected).
 
-## Release measurements (2026-12-14, this machine, Windows)
+## Release measurements (2026-12-15, this machine, Windows, rc21 portable)
 
-- Release desktop (`zcode-desktop.exe`, NSIS-built): window + embedded
-  backend healthy within ~6 s of launch in the harness (sleep-bounded
-  upper estimate); idle working set **29.7 MB**, idle CPU delta **0.00 s
-  over 5 s**.
-- Release CLI (`zcode-rust doctor`): **~18 ms** wall-clock.
+- Release desktop: embedded backend `/health` OK **0.53 s** after launch
+  (polled every 150 ms); idle working set **34.0 MB**, idle CPU delta
+  **0.000 s over 5 s**. Frontend main chunk is 398 KB since rc20
+  (Terminal/xterm and Settings are lazy-loaded).
+- Release CLI (`zcode-rust doctor`): **15 ms** wall-clock (median of 5).
 - Installer (final source build): `Zcode-Rust_0.1.0-rc21_x64-setup.exe`
   5,570,041 bytes, SHA-256
   `AA82DECD9A6A3CF88B32B966F51250F2AFA2BE83CA761D5284E00A78616C476A`

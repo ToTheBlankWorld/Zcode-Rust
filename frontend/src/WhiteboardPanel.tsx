@@ -147,6 +147,32 @@ export default function WhiteboardPanel() {
     } catch (err: any) { setMsg(String(err?.message ?? err)); }
   }
 
+  function exportPng() {
+    const cv = document.createElement("canvas");
+    cv.width = 900; cv.height = 560;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle = "#2b2b2b";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.strokeStyle = "#e8e8e8";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const s of strokes) {
+      if (!s.length) continue;
+      ctx.beginPath();
+      ctx.moveTo(s[0][0] * cv.width, s[0][1] * cv.height);
+      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0] * cv.width, s[i][1] * cv.height);
+      if (s.length === 1) ctx.lineTo(s[0][0] * cv.width + 0.1, s[0][1] * cv.height);
+      ctx.stroke();
+    }
+    const a = document.createElement("a");
+    a.href = cv.toDataURL("image/png");
+    a.download = `${name.trim() || "whiteboard"}.png`;
+    a.click();
+    setMsg(`exported ${a.download}`);
+  }
+
   function fresh() {
     setStrokes([]);
     setPenDown(false);
@@ -161,6 +187,7 @@ export default function WhiteboardPanel() {
         <input className="wb-name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Whiteboard name" placeholder="sketch-1" />
         <Button size="sm" onClick={() => void save()}>Save</Button>
         <Button size="sm" variant="outline" onClick={fresh}>New</Button>
+        <Button size="sm" variant="outline" onClick={exportPng}>Export PNG</Button>
         <Button size="sm" variant="ghost" aria-label={`Delete whiteboard ${name}`} title="Delete board" onClick={() => void removeBoard(name.trim())}><IconTrash /></Button>
       </div>
       <canvas

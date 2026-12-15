@@ -1003,9 +1003,9 @@ function UsagePage() {
 
   // Heatmap: 26 weeks ending today (Sunday-start columns).
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const startSunday = new Date(today.getTime() - (25 * 7 + today.getDay()) * 86_400_000);
+  const startSunday = new Date(today.getTime() - (51 * 7 + today.getDay()) * 86_400_000);
   const weeks: { day: string; v: number }[][] = [];
-  for (let w = 0; w < 26; w++) {
+  for (let w = 0; w < 52; w++) {
     const col: { day: string; v: number }[] = [];
     for (let d = 0; d < 7; d++) {
       const dt = new Date(startSunday.getTime() + (w * 7 + d) * 86_400_000);

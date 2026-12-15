@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
   <img src="https://img.shields.io/badge/Rust-stable-orange" alt="Rust" />
   <img src="https://img.shields.io/badge/Tauri-2-FFC131" alt="Tauri 2" />
-  <img src="https://img.shields.io/badge/Version-0.1.0--rc30-red" alt="Version 0.1.0-rc30" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--rc31-red" alt="Version 0.1.0-rc31" />
 </p>
 
 <p align="center">
@@ -107,7 +107,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 
 ## 📥 Installation (Windows)
 
-1. Run the installer — `Zcode-Rust_0.1.0-rc30_x64-setup.exe` (unsigned;
+1. Run the installer — `Zcode-Rust_0.1.0-rc31_x64-setup.exe` (unsigned;
    SmartScreen → *More info → Run anyway*):
    `apps/desktop/src-tauri/target/release/bundle/nsis/`
 2. Launch **Zcode-Rust** — the embedded backend starts automatically.

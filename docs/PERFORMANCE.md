@@ -4,7 +4,7 @@ Methodology: measure with the real binary on the development machine
 (Windows, Rust 1.100 stable, debug builds unless noted). Numbers below are
 from this session's executions — re-measure before quoting elsewhere.
 
-- Test suite: full `cargo test --workspace --all-features` — 71 tests pass
+- Test suite: full `cargo test --workspace --all-features` — 72 tests pass
   on this machine. PTY/watcher tests are the slowest individual cases.
 - CLI startup: release `zcode-rust doctor` — 15 ms wall-clock (median of
   5 direct binary runs, this session).

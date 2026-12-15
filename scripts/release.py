@@ -199,7 +199,7 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
 ### ✅ Verified
 
 - Signed updater chain exercised (see project page)
-- 71 workspace tests · fmt/clippy/tsc clean
+- Workspace test suite green · fmt/clippy/tsc clean
 
 🌐 Project page: https://totheblankworld.github.io/Zcode-Rust/
 """

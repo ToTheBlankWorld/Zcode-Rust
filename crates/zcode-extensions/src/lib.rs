@@ -137,6 +137,8 @@ impl Extensions {
 }
 
 fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>) {
+    // Editors on Windows often write a UTF-8 BOM; don't let it hide the fence.
+    let text = text.trim_start_matches('\u{FEFF}');
     let mut name = None;
     let mut desc = None;
     if !text.starts_with("---") {
@@ -204,7 +206,7 @@ pub fn discover(workspace: &Path, user_root: &Path, disabled: &HashSet<String>) 
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
-                match serde_json::from_str::<Value>(&text) {
+                match serde_json::from_str::<Value>(text.trim_start_matches('\u{FEFF}')) {
                     Ok(v) => {
                         let name = v
                             .get("name")
@@ -520,6 +522,32 @@ mod tests {
         let content = read_skill(&ext, "review").unwrap();
         assert!(content.contains("Steps"));
         let _ = std::fs::remove_dir_all(ws.parent().unwrap());
+    }
+    #[test]
+    fn bom_prefixed_manifests_still_discover() {
+        let base = std::env::temp_dir().join(format!("zcode-ext-bom-{}", uniq_suffix()));
+        let ws = base.join("ws");
+        let user = base.join("user");
+        let pdir = ws.join(".zcode/plugins/bomplug");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(
+            pdir.join("plugin.json"),
+            "\u{FEFF}{\"name\":\"bomplug\",\"version\":\"1.0.0\",\"description\":\"BOM plugin\"}",
+        )
+        .unwrap();
+        let sdir = ws.join(".zcode/skills/bomskill");
+        std::fs::create_dir_all(&sdir).unwrap();
+        std::fs::write(
+            sdir.join("SKILL.md"),
+            "\u{FEFF}---\nname: bomskill\ndescription: BOM skill\n---\nBody",
+        )
+        .unwrap();
+        let ext = discover(&ws, &user, &HashSet::new());
+        assert_eq!(ext.plugins.len(), 1);
+        assert_eq!(ext.plugins[0].name, "bomplug");
+        assert_eq!(ext.skills.len(), 1);
+        assert_eq!(ext.skills[0].description, "BOM skill");
+        let _ = std::fs::remove_dir_all(&base);
     }
     #[test]
     fn disabled_items_are_marked() {

@@ -1,0 +1,1 @@
+﻿{"name":"demo-ctx","version":"1.0.0","description":"Demo context plugin for mention testing","permissions":["exec"],"tools":[{"name":"echo","command":["python3","t.py"]}],"hooks":[{"event":"on_tool_call","command":["python3","h.py"]}]}

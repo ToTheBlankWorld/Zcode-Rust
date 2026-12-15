@@ -109,7 +109,7 @@ function cleanPath(p: string): string {
 }
 /** Normalize a workspace path for grouping: forward slashes, no trailing separator. */
 function normWs(p: string): string {
-  return cleanPath(p).replace(/\\/g, "/").replace(/\/+$/, "");
+  return cleanPath(p).replace(/\\/g, "/").trim().replace(/\/+$/, "").replace(/\/\.+$/, "");
 }
 function baseName(p: string): string {
   const parts = p.replace(/\\\\\?\\/g, "").split(/[\\/]/).filter(Boolean);
@@ -655,7 +655,10 @@ export default function App() {
     grouped.forEach(([ws, list]) => byLower.set(ws.toLowerCase(), list));
     const ordered: string[] = [];
     for (const [ws] of grouped) ordered.push(ws);
-    if (!searchQ) for (const ws of knownWorkspaces) if (!byLower.has(ws.toLowerCase())) ordered.push(ws);
+    if (!searchQ) for (const raw of knownWorkspaces) {
+      const ws = normWs(raw);
+      if (!byLower.has(ws.toLowerCase()) && !ordered.some((o) => o.toLowerCase() === ws.toLowerCase())) ordered.push(ws);
+    }
     return ordered.map((ws) => [ws, byLower.get(ws.toLowerCase()) ?? []] as const);
   }, [grouped, knownWorkspaces, searchQ]);
   const allProjectsCollapsed = projectRows.length > 0 && projectRows.every(([ws]) => collapsedProjects.has(ws));

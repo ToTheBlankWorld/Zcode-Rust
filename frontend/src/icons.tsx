@@ -20,6 +20,8 @@ export {
   ChevronDown as IconChevronDown,
   GitBranch as IconGit,
   ClipboardList as IconPlan,
+  Globe as IconGlobe,
+  FileDiff as IconFileDiff,
   Share2 as IconShare,
   CircleHelp as IconHelp,
   PanelRight as IconPanel,

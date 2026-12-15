@@ -10,7 +10,7 @@ import GitPanel from "./GitPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconShare, IconHelp,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconShare, IconHelp,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -21,21 +21,22 @@ import { Toaster, type ToastItem } from "./components/ui/toaster";
 import { Badge } from "./components/ui/badge";
 import { Skeleton } from "./components/ui/skeleton";
 
-interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; }
+interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; toolId?: string; }
 
 /** Minimal safe Markdown for assistant text: fenced code blocks, **bold**,
  *  `inline code`, and #-headings. Renders React nodes only (no raw HTML),
  *  so model output cannot inject markup. */
 function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const re = /(https?:\/\/[^\s)]+|\*\*[^*]+\*\*|`[^`]+`)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(text)) !== null) {
     if (m.index > last) parts.push(text.slice(last, m.index));
     const tok = m[0];
-    if (tok.startsWith("**")) parts.push(<strong key={`${keyPrefix}-${i++}`}>{tok.slice(2, -2)}</strong>);
+    if (tok.startsWith("http")) parts.push(<a key={`${keyPrefix}-${i++}`} className="chat-link" href={tok} target="_blank" rel="noreferrer">{tok}</a>);
+    else if (tok.startsWith("**")) parts.push(<strong key={`${keyPrefix}-${i++}`}>{tok.slice(2, -2)}</strong>);
     else parts.push(<code key={`${keyPrefix}-${i++}`} className="inline-code">{tok.slice(1, -1)}</code>);
     last = m.index + tok.length;
   }
@@ -84,6 +85,48 @@ function greeting(): string {
   return "Good evening — what are we building?";
 }
 
+
+function toolSummary(name: string | undefined, output: string, argsJson: string): string {
+  let args: any = {};
+  try { args = JSON.parse(argsJson || "{}"); } catch { /* ignore */ }
+  let out: any = null;
+  try { out = JSON.parse(output); } catch { /* plain text */ }
+  const path = args?.path ?? out?.path;
+  switch (name) {
+    case "read_file": return `Read ${path ?? "file"}${out?.bytes ? ` · ${out.bytes} bytes` : ""}`;
+    case "write_file": return `Wrote ${path ?? "file"}${out?.bytes_written ? ` · ${out.bytes_written} bytes` : ""}`;
+    case "edit_file": return `Edited ${path ?? "file"}`;
+    case "list_dir": return `${out?.entries?.length ?? 0} entries${path ? ` in ${path}` : ""}`;
+    case "grep": return `${out?.hits?.length ?? 0} matches for “${args?.query ?? ""}”`;
+    case "glob": return `${out?.matches?.length ?? 0} files`;
+    case "bash": return `$ ${args?.command ?? ""}${out?.exit_code != null ? ` · exit ${out.exit_code}` : ""}`;
+    case "git": return `git ${args?.op ?? ""}${out?.exit_code != null ? ` · exit ${out.exit_code}` : ""}`;
+    default: {
+      const first = String(out?.output ?? output ?? "").split("\n").find((l: string) => l.trim().length > 2) ?? "";
+      return first.slice(0, 110);
+    }
+  }
+}
+function toolCallLabel(name: string | undefined, argsJson: string): string {
+  let args: any = {};
+  try { args = JSON.parse(argsJson || "{}"); } catch { /* ignore */ }
+  if (name === "bash") return `$ ${args.command ?? ""}`;
+  if (args.path) return `${name} ${args.path}`;
+  if (args.query) return `grep “${args.query}”`;
+  if (args.op) return `git ${args.op}`;
+  if (args.pattern) return `glob ${args.pattern}`;
+  return name ?? "tool";
+}
+function extractUrls(text: string): string[] {
+  const found = [...new Set(text.match(/https?:\/\/[^\s)]+/g) ?? [])];
+  return found.slice(0, 3);
+}
+function fmtDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
 export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -124,6 +167,10 @@ export default function App() {
   const [hist, setHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
   const abortRef = useRef<AbortController | null>(null);
+  const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
+  const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
+  const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
+  const turnStartRef = useRef<number>(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -227,6 +274,9 @@ export default function App() {
     setInput(""); setBusy(true);
     let sid = activeId;
     if (!sid) { const { session } = await api.createSession(model); sid = session.id; setActiveId(sid); }
+    turnStatsRef.current = { ok: 0, total: 0, files: new Map(), argsById: new Map() };
+    turnStartRef.current = Date.now();
+    setLastTurn(null);
     setMessages((m) => [...m, { role: "user", content: text }]);
     const ac = new AbortController(); abortRef.current = ac;
     let assistantStarted = false;
@@ -238,11 +288,31 @@ export default function App() {
           assistantStarted = true; return [...m, { role: "assistant", content: e.text }];
         });
       } else if (e.type === "tool_call_start") {
-        setMessages((m) => [...m, { role: "tool_call", content: JSON.stringify(e.arguments), toolName: e.name }]);
+        turnStatsRef.current.argsById.set(e.id, e.arguments);
+        setMessages((m) => [...m, { role: "tool_call", content: JSON.stringify(e.arguments), toolName: e.name, toolId: e.id }]);
       } else if (e.type === "tool_result") {
-        setMessages((m) => [...m, { role: "tool_result", content: e.output, toolName: e.name, success: e.success }]);
+        const st = turnStatsRef.current;
+        st.total += 1;
+        if (e.success) st.ok += 1;
+        const a = st.argsById.get(e.id) ?? {};
+        const countLines = (s: string) => (s ? s.split("\n").length : 0);
+        if (e.name === "write_file" && a.path) {
+          const cur = st.files.get(a.path) ?? { add: 0, del: 0 };
+          cur.add += countLines(a.content ?? ""); st.files.set(a.path, cur);
+        } else if (e.name === "edit_file" && a.path) {
+          const cur = st.files.get(a.path) ?? { add: 0, del: 0 };
+          cur.add += countLines(a.new ?? ""); cur.del += countLines(a.old ?? ""); st.files.set(a.path, cur);
+        }
+        setMessages((m) => [...m, { role: "tool_result", content: e.output, toolName: e.name, success: e.success, toolId: e.id }]);
       } else if (e.type === "approval_requested") {
         setPendingApprovals((p) => [...p.filter((x) => x.id !== e.id), e]);
+      } else if (e.type === "done") {
+        const st = turnStatsRef.current;
+        let adds = 0, dels = 0;
+        st.files.forEach((v) => { adds += v.add; dels += v.del; });
+        setLastTurn({ ok: st.ok, total: st.total, files: st.files.size, adds, dels });
+        const worked = fmtDuration(Date.now() - turnStartRef.current);
+        setMessages((m) => [...m, { role: "worked", content: worked }]);
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
@@ -458,18 +528,57 @@ export default function App() {
               </div>
             </article>
           ))}
-          {messages.map((m, i) => (
-            <article key={i} className={`msg group relative ${m.role}`}>
-              <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
-              {m.role !== "assistant" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
-              {m.role === "assistant" ? renderRich(m.content) : <pre>{m.content}</pre>}
-            </article>
-          ))}
+          {messages.map((m, i) => {
+            const callArgs = m.toolId ? (messages.find((x) => x.toolId === m.toolId && x.role === "tool_call")?.content ?? "{}") : "{}";
+            if (m.role === "worked") return <p key={i} className="worked-line">Worked for {m.content} <span className="worked-chev">›</span></p>;
+            if (m.role === "tool_call") return <p key={i} className="tool-call-line"><IconWrench /> {toolCallLabel(m.toolName, m.content)}</p>;
+            if (m.role === "tool_result") {
+              const expanded = expandedTools.has(i);
+              return (
+                <div key={i} className="tool-result-line">
+                  <button className="tool-result-head" onClick={() => setExpandedTools((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })} aria-expanded={expanded}>
+                    {m.success ? <span className="tool-ok">✓</span> : <span className="tool-fail">✗</span>}
+                    <span className="tool-summary">{toolSummary(m.toolName, m.content, callArgs)}</span>
+                    <span className="tool-chev">{expanded ? "▾" : "▸"}</span>
+                  </button>
+                  {expanded && <pre className="tool-raw">{m.content}</pre>}
+                </div>
+              );
+            }
+            return (
+              <article key={i} className={`msg group relative ${m.role}`}>
+                <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
+                {m.role !== "assistant" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
+                {m.role === "assistant" ? (<>
+                  {renderRich(m.content)}
+                  {extractUrls(m.content).map((u) => {
+                    let host = u;
+                    try { host = new URL(u).host; } catch { /* keep raw */ }
+                    return (
+                      <div key={u} className="link-card">
+                        <span className="link-card-icon"><IconGlobe /></span>
+                        <span className="link-card-text"><strong>{host}</strong><small>Website</small></span>
+                        <a className="link-card-open" href={u} target="_blank" rel="noreferrer">Open <IconChevronDown className="rotate-[-90deg]" /></a>
+                      </div>
+                    );
+                  })}
+                </>) : <pre>{m.content}</pre>}
+              </article>
+            );
+          })}
           {busy && <p className="thinking flex items-center gap-2"><IconLoader className="animate-spin" /> Thinking…</p>}
           <div ref={bottomRef} />
         </div>
 
         <div className="composer-wrap">
+          {lastTurn && !busy && (
+            <div className="status-pills">
+              <span className="status-pill"><span className="pill-ok">✓</span> Completed {lastTurn.total > 0 ? `${lastTurn.ok}/${lastTurn.total}` : ""}</span>
+              {lastTurn.files > 0 && (
+                <span className="status-pill"><IconFileDiff /> {lastTurn.files} file{lastTurn.files === 1 ? "" : "s"} changed <span className="pill-add">+{lastTurn.adds}</span> <span className="pill-del">−{lastTurn.dels}</span></span>
+              )}
+            </div>
+          )}
           <form className="composer-card" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} rows={2}
               placeholder={messages.length ? "Ask for follow-up changes" : "Ask Zcode-Rust to build, fix, or explain…"}

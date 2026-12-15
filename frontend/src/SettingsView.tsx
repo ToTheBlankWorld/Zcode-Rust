@@ -1335,7 +1335,7 @@ function SubagentsPage(props: Props) {
             <span className={`ext-icon ${b.iconClass}`}><IconBot /></span>
             <span className="ext-row-text">
               <strong>{b.name} <span className="tool-badge">{b.badge}</span></strong>
-              <small>{b.description}</small>
+              <small className="wrap-ok" title={b.description}>{b.description}</small>
             </span>
             <select
               className="settings-input subagent-model-select"
@@ -2317,9 +2317,11 @@ function WorktreesPage(props: Props) {
         else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace("refs/heads/", "").trim();
         else if (cur && line.trim() === "detached") cur.branch = "detached";
       }
-      setEntries(parsed.filter((e) => e.path));
+      // The main worktree is the workspace itself; the original lists only additional worktrees.
+      const main = normWs(props.workspacePath).toLowerCase();
+      setEntries(parsed.filter((e) => e.path && normWs(e.path).toLowerCase() !== main));
     } catch (e: any) { setMsg(String(e?.message ?? e)); }
-  }, []);
+  }, [props.workspacePath]);
   useEffect(() => { void load(); }, [load]);
   async function create() {
     try {

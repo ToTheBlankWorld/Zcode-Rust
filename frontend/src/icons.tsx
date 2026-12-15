@@ -62,4 +62,5 @@ export {
   Bug as IconBug,
   Presentation as IconPresentation,
   CalendarCheck as IconCalendarCheck,
+  Info as IconInfo,
 } from "lucide-react";

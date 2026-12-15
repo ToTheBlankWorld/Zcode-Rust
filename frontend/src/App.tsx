@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, API_BASE, ensureDesktopBackend, streamChat, type AgentEvent, type SessionSummary, type ToolSpec } from "./api";
-import TerminalPanel from "./TerminalPanel";
+// Heavy panels (xterm terminal, full Settings) load on demand so first
+// paint of the chat shell stays light.
+const TerminalPanel = lazy(() => import("./TerminalPanel"));
+const SettingsView = lazy(() => import("./SettingsView"));
 import McpPanel from "./McpPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import CredentialPanel from "./CredentialPanel";
@@ -12,11 +15,12 @@ import AutomationsPanel from "./AutomationsPanel";
 import OnboardingTour from "./OnboardingTour";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey, IconDevice,
-  IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
+  IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend, IconInfo,
   IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer, IconMic, IconShield, IconThumbsUp, IconThumbsDown, IconBug, IconPresentation, IconCalendarCheck,
 } from "./icons";
 import WindowControls, { headerDragStart, headerDragDoubleClick } from "./WindowControls";
-import SettingsView, { SLASH_COMMANDS, type SettingsPage } from "./SettingsView";
+import type { SettingsPage } from "./SettingsView";
+import { SLASH_COMMANDS } from "./slashCommands";
 import { codeLineNumbersEnabled, renderCodeLines } from "./codeHighlight";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -28,6 +32,16 @@ import { Badge } from "./components/ui/badge";
 import { Skeleton } from "./components/ui/skeleton";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; toolId?: string; }
+interface SlashItem { name: string; desc: string; section: string }
+const SLASH_AGENTS: SlashItem[] = [
+  { name: "general-purpose", desc: "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.", section: "Agents" },
+  { name: "explore", desc: "Read-only search agent for broad fan-out searches.", section: "Agents" },
+];
+const SLASH_SECTION_EMPTY: Record<string, string> = {
+  Commands: "No matching slash commands",
+  Skills: "No matching skills",
+  Agents: "No matching agents",
+};
 
 /** Minimal safe Markdown for assistant text: fenced code blocks, **bold**,
  *  `inline code`, and #-headings. Renders React nodes only (no raw HTML),
@@ -226,7 +240,8 @@ export default function App() {
   const [expandedWorked, setExpandedWorked] = useState<Set<number>>(new Set());
   const [votes, setVotes] = useState<Set<string>>(new Set());
   const [mention, setMention] = useState<{ q: string; items: string[]; idx: number } | null>(null);
-  const [slashMenu, setSlashMenu] = useState<{ items: [string, string][]; idx: number } | null>(null);
+  const [slashMenu, setSlashMenu] = useState<{ items: SlashItem[]; idx: number; query: string } | null>(null);
+  const [slashSkills, setSlashSkills] = useState<{ name: string; desc: string }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [officeMode, setOfficeMode] = useState(() => localStorage.getItem("zcode-interface-mode") === "office");
@@ -290,6 +305,9 @@ export default function App() {
     return out;
   }, [findOpen, findQ, messages]);
   useEffect(() => { setFindIdx(0); }, [findQ]);
+  useEffect(() => {
+    if (slashMenu) document.querySelector(".mention-item.slash-item.active")?.scrollIntoView({ block: "nearest" });
+  }, [slashMenu]);
   useEffect(() => {
     if (!findOpen || findMatches.length === 0) return;
     const target = findMatches[Math.min(findIdx, findMatches.length - 1)];
@@ -481,6 +499,11 @@ export default function App() {
         try {
           const pf = await (await fetch("/api/profiles")).json();
           if (Array.isArray(pf.profiles)) setProfiles(pf.profiles);
+        } catch { /* ignore */ }
+        try {
+          const ex = await (await fetch(`${API_BASE}/api/extensions`)).json();
+          const sk: any[] = Array.isArray(ex.extensions?.skills) ? ex.extensions.skills : [];
+          setSlashSkills(sk.filter((s: any) => s.enabled !== false).map((s: any) => ({ name: String(s.name), desc: String(s.description || "Installed skill") })));
         } catch { /* ignore */ }
         await refreshSessions();
         const list = (await api.sessions()).sessions;
@@ -833,6 +856,7 @@ export default function App() {
     return (
       <TooltipProvider>
         {splash}
+        <Suspense fallback={<div className="settings-loading">Loading settings…</div>}>
         <SettingsView
           initialPage={settingsPage}
           onBack={() => setSettingsOpen(false)}
@@ -846,6 +870,7 @@ export default function App() {
           onAfterDataChange={() => void refreshSessions()}
           onOpenPaneTab={(tab) => { setSettingsOpen(false); setPaneTab(tab as PaneTab); }}
         />
+        </Suspense>
         <OnboardingTour open={tourOpen} onClose={() => { setTourOpen(false); localStorage.setItem("zcode-onboarded", "1"); void api.saveSettings({ onboarding_done: true }).catch(() => {}); }} />
       </TooltipProvider>
     );
@@ -1130,12 +1155,14 @@ export default function App() {
               const sm = v.match(/^\/([^\s]*)$/);
               if (sm) {
                 const q = sm[1].toLowerCase();
-                const all: [string, string][] = [
-                  ...SLASH_COMMANDS.map(([c, d]) => [c.slice(1), d] as [string, string]),
-                  ...customCommands.map((c) => [c, "Custom command"] as [string, string]),
-                ];
-                const items = all.filter(([n]) => n.toLowerCase().includes(q)).slice(0, 8);
-                setSlashMenu(items.length ? { items, idx: 0 } : null);
+                const byQuery = (it: SlashItem) => !q || it.name.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q);
+                const commands: SlashItem[] = [
+                  ...SLASH_COMMANDS.map(([c, d]) => ({ name: c.slice(1), desc: d, section: "Commands" })),
+                  ...customCommands.map((c) => ({ name: c, desc: "Custom command", section: "Commands" })),
+                ].filter(byQuery);
+                const skills: SlashItem[] = slashSkills.map((s) => ({ name: s.name, desc: s.desc, section: "Skills" })).filter(byQuery);
+                const agents: SlashItem[] = SLASH_AGENTS.filter(byQuery);
+                setSlashMenu({ items: [...commands, ...skills, ...agents], idx: 0, query: q });
               } else {
                 setSlashMenu(null);
               }
@@ -1145,7 +1172,7 @@ export default function App() {
                 if (slashMenu && slashMenu.items.length > 0) {
                   if (e.key === "ArrowDown") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx + 1) % m.items.length } : m)); return; }
                   if (e.key === "ArrowUp") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx - 1 + m.items.length) % m.items.length } : m)); return; }
-                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); setInput(`/${slashMenu.items[slashMenu.idx][0]} `); setSlashMenu(null); inputRef.current?.focus(); return; }
+                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); setInput(`/${slashMenu.items[slashMenu.idx].name} `); setSlashMenu(null); inputRef.current?.focus(); return; }
                   if (e.key === "Escape") { setSlashMenu(null); return; }
                 }
                 if (mention && mention.items.length > 0) {
@@ -1155,13 +1182,36 @@ export default function App() {
                 }
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
               }} />
-            {slashMenu && slashMenu.items.length > 0 && (
-              <div className="mention-menu" role="listbox" aria-label="Slash commands">
-                {slashMenu.items.map(([name, desc], ii) => (
-                  <button type="button" key={name} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setInput(`/${name} `); setSlashMenu(null); inputRef.current?.focus(); }}>
-                    <span className="mono">/{name}</span> <span className="muted mention-desc">{desc}</span>
-                  </button>
-                ))}
+            {slashMenu && (
+              <div className="mention-menu slash" role="listbox" aria-label="Commands and capabilities">
+                <div className="slash-list">
+                  {(() => {
+                    let flat = -1;
+                    return ["Commands", "Skills", "Agents"].map((section) => {
+                      const rows = slashMenu.items.filter((it) => it.section === section);
+                      return (
+                        <div key={section}>
+                          <div className="slash-section">{section}</div>
+                          {rows.length === 0 ? (
+                            <div className="slash-empty">{SLASH_SECTION_EMPTY[section]}</div>
+                          ) : rows.map((it) => {
+                            flat += 1;
+                            const ii = flat;
+                            return (
+                              <button type="button" key={`${section}-${it.name}`} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item slash-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setInput(`/${it.name} `); setSlashMenu(null); inputRef.current?.focus(); }}>
+                                <span className="slash-label">/{it.name}</span>
+                                <span className="mention-desc">{it.desc}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+                {!slashMenu.query && (
+                  <div className="slash-foot"><IconInfo /> <span>Type to search commands, skills, or agents</span></div>
+                )}
               </div>
             )}
             {mention && mention.items.length > 0 && (
@@ -1265,7 +1315,7 @@ export default function App() {
               <span className="spacer" />
               <button type="button" className="icon-btn" aria-label="Close terminal" onClick={() => setTermOpen(false)}><IconX /></button>
             </div>
-            <div className="term-body"><TerminalPanel embedded /></div>
+            <div className="term-body"><Suspense fallback={null}><TerminalPanel embedded /></Suspense></div>
           </div>
         )}
       </main>
@@ -1309,7 +1359,7 @@ export default function App() {
             </div>
             <div className="pane-body">
               <TabsContent value="files"><FileExplorer /></TabsContent>
-              <TabsContent value="terminal"><TerminalPanel /></TabsContent>
+              <TabsContent value="terminal"><Suspense fallback={null}><TerminalPanel /></Suspense></TabsContent>
               <TabsContent value="mcp"><McpPanel /></TabsContent>
               <TabsContent value="plugins"><ExtensionsPanel /></TabsContent>
               <TabsContent value="updates"><UpdatePanel /></TabsContent>

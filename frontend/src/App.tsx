@@ -52,8 +52,13 @@ function renderRich(text: string): React.ReactNode {
   const segments = text.split("```");
   segments.forEach((seg, si) => {
     if (si % 2 === 1) {
-      const body = seg.replace(/^[a-zA-Z0-9_-]*\n/, "");
-      blocks.push(<pre key={`c${si}`} className="code-block">{body.replace(/\n$/, "")}</pre>);
+      const body = seg.replace(/^[a-zA-Z0-9_-]*\n/, "").replace(/\n$/, "");
+      const numbered = localStorage.getItem("zcode-code-line-numbers") === "1";
+      blocks.push(
+        <pre key={`c${si}`} className="code-block">
+          {numbered ? body.split("\n").map((l, li) => <span key={li} className="code-line"><span className="code-ln">{li + 1}</span>{l}</span>) : body}
+        </pre>
+      );
     } else {
       seg.split("\n").forEach((line, li) => {
         const hm = line.match(/^(#{1,6})\s+(.*)$/);
@@ -228,6 +233,9 @@ export default function App() {
   useEffect(() => {
     const fs = localStorage.getItem("zcode-ui-font-size");
     if (fs) document.documentElement.style.setProperty("--ui-font-size", `${fs}px`);
+    const cfs = localStorage.getItem("zcode-code-font-size");
+    if (cfs) document.documentElement.style.setProperty("--code-font-size", `${cfs}px`);
+    document.documentElement.dataset.codeWrap = localStorage.getItem("zcode-code-wrap") ?? "nowrap";
   }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 

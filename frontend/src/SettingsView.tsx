@@ -233,33 +233,127 @@ function GeneralPage(props: Props) {
 }
 
 function AppearancePage(props: Props) {
+  const [, save] = useSettings();
   const [fontSize, setFontSize] = useState(() => Number(localStorage.getItem("zcode-ui-font-size") ?? 14));
+  const [codeSize, setCodeSizeState] = useState(() => Number(localStorage.getItem("zcode-code-font-size") ?? 12));
+  const [lineNumbers, setLineNumbers] = useState(() => localStorage.getItem("zcode-code-line-numbers") === "1");
+  const [wrap, setWrap] = useState(() => localStorage.getItem("zcode-code-wrap") === "wrap");
+  const [lightCodeTheme, setLightCodeTheme] = useState("GitHub Light");
+  const [darkCodeTheme, setDarkCodeTheme] = useState("GitHub Dark");
+  useEffect(() => {
+    void (async () => {
+      try {
+        const s = ((await api.settings()).settings ?? {}) as Record<string, any>;
+        if (typeof s.code_theme_light === "string") setLightCodeTheme(s.code_theme_light);
+        if (typeof s.code_theme_dark === "string") setDarkCodeTheme(s.code_theme_dark);
+        if (typeof s.code_line_numbers === "boolean") setLineNumbers(s.code_line_numbers);
+        if (typeof s.code_wrap === "boolean") { setWrap(s.code_wrap); }
+      } catch { /* offline */ }
+    })();
+  }, []);
   const applyFont = (v: number) => {
-    setFontSize(v);
-    document.documentElement.style.setProperty("--ui-font-size", `${v}px`);
-    localStorage.setItem("zcode-ui-font-size", String(v));
+    const n = Math.max(12, Math.min(18, Math.round(v || 14)));
+    setFontSize(n);
+    document.documentElement.style.setProperty("--ui-font-size", `${n}px`);
+    localStorage.setItem("zcode-ui-font-size", String(n));
   };
-  const themes = [
-    { id: "system", label: "System", icon: <IconMonitor /> },
-    { id: "light", label: "Light", icon: <IconSun /> },
-    { id: "dark", label: "Dark", icon: <IconMoon /> },
-  ];
+  const applyCodeSize = (v: number) => {
+    const n = Math.max(10, Math.min(20, Math.round(v || 12)));
+    setCodeSizeState(n);
+    document.documentElement.style.setProperty("--code-font-size", `${n}px`);
+    localStorage.setItem("zcode-code-font-size", String(n));
+  };
+  const toggleLineNumbers = (v: boolean) => {
+    setLineNumbers(v);
+    localStorage.setItem("zcode-code-line-numbers", v ? "1" : "0");
+    void save({ code_line_numbers: v });
+  };
+  const toggleWrap = (v: boolean) => {
+    setWrap(v);
+    document.documentElement.dataset.codeWrap = v ? "wrap" : "nowrap";
+    localStorage.setItem("zcode-code-wrap", v ? "wrap" : "nowrap");
+    void save({ code_wrap: v });
+  };
+  const isDark = props.theme === "dark" || (props.theme === "system" && !window.matchMedia("(prefers-color-scheme: light)").matches);
+  const codeThemeOptions = ["GitHub Light", "GitHub Dark", "Monokai", "Solarized Light", "Solarized Dark"];
+  const previewLines = (dark: boolean) => {
+    const kw = dark ? "#ff7b72" : "#d73a49";
+    const ty = dark ? "#d2a8ff" : "#8250df";
+    const str = dark ? "#a5d6ff" : "#0a3069";
+    const num = dark ? "#79c0ff" : "#0550ae";
+    const plain = dark ? "#e6edf3" : "#1f2328";
+    return [
+      [<span style={{ color: kw }}>const</span>, <span style={{ color: plain }}> themePreview: </span>, <span style={{ color: ty }}>ThemeConfig</span>, <span style={{ color: plain }}> = {"{"}</span>],
+      [<span style={{ color: plain }}>  surface: </span>, <span style={{ color: str }}>"sidebar"</span>, <span style={{ color: plain }}>,</span>],
+      [<span style={{ color: plain }}>  accent: </span>, <span style={{ color: str }}>"#339CFF"</span>, <span style={{ color: plain }}>,</span>],
+      [<span style={{ color: plain }}>  contrast: </span>, <span style={{ color: num }}>45</span>, <span style={{ color: plain }}>,</span>],
+      [<span style={{ color: plain }}>{"}"}</span>],
+    ];
+  };
+  const previewCard = (label: string, themeName: string, dark: boolean, badge: string) => (
+    <div className="code-preview">
+      <div className="code-preview-head">
+        <span><strong>{label}</strong><small>{themeName}</small></span>
+        <Badge tone="rust">{badge}</Badge>
+      </div>
+      <pre className={`code-preview-body ${dark ? "dark" : "light"}`}>
+        {previewLines(dark).map((line, i) => (
+          <span key={i} className="cp-line">{lineNumbers && <span className="code-ln">{i + 1}</span>}{line}</span>
+        ))}
+      </pre>
+    </div>
+  );
   return (
     <>
-      <div className="theme-cards">
-        {themes.map((t) => (
-          <button key={t.id} className={`theme-card ${props.theme === t.id ? "active" : ""}`} onClick={() => props.onThemeChange(t.id)} aria-pressed={props.theme === t.id}>
-            <span className={`theme-card-preview theme-preview-${t.id}`}>{t.icon}</span>
-            <span>{t.label}</span>
-          </button>
-        ))}
-      </div>
+      <h2 className="settings-section-title">Interface Setting</h2>
+      <p className="settings-section-blurb">Choose the app theme and interface text size.</p>
       <PageCard>
-        <Row label="Interface font size" hint={`${fontSize}px — scales UI text like the original (--ui-font-size)`}>
-          <input type="range" min={12} max={18} step={1} value={fontSize} onChange={(e) => applyFont(Number(e.target.value))} aria-label="Interface font size" />
+        <Row label="App theme" hint="Choose light, dark, or follow the system theme.">
+          <select className="settings-input" value={props.theme} onChange={(e) => props.onThemeChange(e.target.value)} aria-label="App theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
         </Row>
-        <p className="settings-preview" style={{ fontSize: `${fontSize}px` }}>The quick brown fox — preview at {fontSize}px</p>
+        <Row label="UI font size" hint="Adjust interface text without changing icons or layout dimensions.">
+          <span className="px-input">
+            <input type="number" className="settings-input px-field" value={fontSize} min={12} max={18} onChange={(e) => applyFont(Number(e.target.value))} aria-label="UI font size" />
+            <span className="muted">px</span>
+          </span>
+        </Row>
       </PageCard>
+      <h2 className="settings-section-title">Code settings</h2>
+      <p className="settings-section-blurb">Choose code themes, font size, and display options independently from the interface font size.</p>
+      <PageCard>
+        <Row label="Light code theme" hint="Highlighting theme used for code content in the light interface.">
+          <select className="settings-input" value={lightCodeTheme} onChange={(e) => { setLightCodeTheme(e.target.value); void save({ code_theme_light: e.target.value }); }} aria-label="Light code theme">
+            {codeThemeOptions.map((o) => <option key={o}>{o}</option>)}
+          </select>
+        </Row>
+        <Row label="Dark code theme" hint="Highlighting theme used for code content in the dark interface.">
+          <select className="settings-input" value={darkCodeTheme} onChange={(e) => { setDarkCodeTheme(e.target.value); void save({ code_theme_dark: e.target.value }); }} aria-label="Dark code theme">
+            {codeThemeOptions.map((o) => <option key={o}>{o}</option>)}
+          </select>
+        </Row>
+        <Row label="Show line numbers" hint="Display line numbers in code and diff views.">
+          <span className={`settings-switch ${lineNumbers ? "on" : ""}`} role="switch" aria-checked={lineNumbers} tabIndex={0} onClick={() => toggleLineNumbers(!lineNumbers)} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleLineNumbers(!lineNumbers); } }} aria-label="Show line numbers"><span className="knob" /></span>
+        </Row>
+        <Row label="Wrap long lines" hint="Wrap long code lines automatically.">
+          <span className={`settings-switch ${wrap ? "on" : ""}`} role="switch" aria-checked={wrap} tabIndex={0} onClick={() => toggleWrap(!wrap)} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleWrap(!wrap); } }} aria-label="Wrap long lines"><span className="knob" /></span>
+        </Row>
+        <Row label="Code font size" hint="Adjust the default font size for code blocks, file previews, and diff views.">
+          <span className="px-input">
+            <input type="number" className="settings-input px-field" value={codeSize} min={10} max={20} onChange={(e) => applyCodeSize(Number(e.target.value))} aria-label="Code font size" />
+            <span className="muted">px</span>
+          </span>
+        </Row>
+      </PageCard>
+      <h2 className="settings-section-title">Code preview</h2>
+      <p className="settings-section-blurb">Preview the light and dark code themes together. The theme used by the current interface is marked as active.</p>
+      <div className="code-preview-grid">
+        {previewCard("Light preview", lightCodeTheme, false, isDark ? "Light" : "Active")}
+        {previewCard("Dark preview", darkCodeTheme, true, isDark ? "Active" : "Dark")}
+      </div>
     </>
   );
 }
@@ -806,64 +900,252 @@ function SyncPage(props: Props) {
   );
 }
 
+function fmtCompact(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(Math.round(n));
+}
+function Segmented<T extends string>({ options, value, onChange }: { options: [T, string][]; value: T; onChange: (v: T) => void }) {
+  return (
+    <span className="segmented">
+      {options.map(([v, label]) => (
+        <button key={v} type="button" className={value === v ? "active" : ""} aria-pressed={value === v} onClick={() => onChange(v)}>{label}</button>
+      ))}
+    </span>
+  );
+}
+const MODEL_COLORS = ["#4099ff", "#46bf72", "#ff8a30", "#a888f2", "#42c8c8", "#e5e5e5"];
+function dayKey(ts: number): string { return new Date(ts).toISOString().slice(0, 10); }
+function fmtDurationMs(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${m % 60} m`;
+}
+
 function UsagePage() {
+  type Mode = "daily" | "weekly" | "cumulative";
   const [agg, setAgg] = useState<any>(null);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<Mode>("daily");
+  const [trendRange, setTrendRange] = useState<"7" | "30">("7");
   useEffect(() => {
     void (async () => {
       try {
         const list = (await api.sessions()).sessions ?? [];
-        let prompt = 0, completion = 0, total = 0, messages = 0;
+        let prompt = 0, completion = 0, total = 0, messages = 0, longestMs = 0;
         const byModel = new Map<string, number>();
         const byDay = new Map<string, number>();
-        for (const s of list.slice(0, 50)) {
+        const byDayModel = new Map<string, Map<string, number>>();
+        for (const s of list.slice(0, 100)) {
           try {
             const full: any = (await api.getSession(s.id)).session;
             const u = full.total_usage ?? { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-            prompt += Number(u.prompt_tokens ?? 0); completion += Number(u.completion_tokens ?? 0); total += Number(u.total_tokens ?? 0);
-            messages += (full.messages ?? []).length;
-            byModel.set(String(full.model ?? "unknown"), (byModel.get(String(full.model ?? "unknown")) ?? 0) + Number(u.total_tokens ?? 0));
-            const day = new Date(s.updated_at).toISOString().slice(0, 10);
-            byDay.set(day, (byDay.get(day) ?? 0) + Number(u.total_tokens ?? 0));
+            const tt = Number(u.total_tokens ?? 0);
+            prompt += Number(u.prompt_tokens ?? 0); completion += Number(u.completion_tokens ?? 0); total += tt;
+            const msgs: any[] = full.messages ?? [];
+            messages += msgs.length;
+            const stamps = msgs.map((m) => Number(m.created_at ?? 0)).filter((x) => x > 0);
+            if (stamps.length > 1) longestMs = Math.max(longestMs, Math.max(...stamps) - Math.min(...stamps));
+            const model = String(full.model ?? "unknown");
+            byModel.set(model, (byModel.get(model) ?? 0) + tt);
+            const day = dayKey(s.updated_at);
+            byDay.set(day, (byDay.get(day) ?? 0) + tt);
+            if (!byDayModel.has(day)) byDayModel.set(day, new Map());
+            const dm = byDayModel.get(day)!;
+            dm.set(model, (dm.get(model) ?? 0) + tt);
           } catch { /* skip */ }
         }
-        setAgg({ tasks: list.length, prompt, completion, total, messages, byModel: [...byModel.entries()].sort((a, b) => b[1] - a[1]), byDay: [...byDay.entries()].sort() });
+        const dayEntries = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])) as [string, number][];
+        const peak = dayEntries.reduce((mx, d) => Math.max(mx, d[1]), 0);
+        const activeDays = dayEntries.filter((d) => d[1] > 0).map((d) => d[0]);
+        let longestStreak = 0;
+        {
+          let run = 0; let prev = "";
+          for (const d of activeDays) {
+            run = prev && (Date.parse(d) - Date.parse(prev)) === 86_400_000 ? run + 1 : 1;
+            longestStreak = Math.max(longestStreak, run);
+            prev = d;
+          }
+        }
+        let currentStreak = 0;
+        {
+          const set = new Set(activeDays);
+          let cursor = new Date();
+          if (!set.has(dayKey(cursor.getTime()))) cursor = new Date(cursor.getTime() - 86_400_000);
+          while (set.has(dayKey(cursor.getTime()))) { currentStreak++; cursor = new Date(cursor.getTime() - 86_400_000); }
+        }
+        setAgg({
+          tasks: list.length, prompt, completion, total, messages, peak, longestMs, currentStreak, longestStreak,
+          byModel: [...byModel.entries()].sort((a, b) => b[1] - a[1]),
+          byDay: dayEntries,
+          byDayModel,
+        });
       } catch (e: any) { setError(String(e?.message ?? e)); }
     })();
   }, []);
   if (error) return <PageCard><p className="error-text">{error}</p></PageCard>;
   if (!agg) return <PageCard><p className="muted">Computing usage…</p></PageCard>;
-  const maxDay = Math.max(1, ...agg.byDay.map((d: any) => d[1]));
+
+  // Heatmap: 26 weeks ending today (Sunday-start columns).
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const startSunday = new Date(today.getTime() - (25 * 7 + today.getDay()) * 86_400_000);
+  const weeks: { day: string; v: number }[][] = [];
+  for (let w = 0; w < 26; w++) {
+    const col: { day: string; v: number }[] = [];
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(startSunday.getTime() + (w * 7 + d) * 86_400_000);
+      const key = dayKey(dt.getTime());
+      let v = agg.byDay.find((x: any) => x[0] === key)?.[1] ?? 0;
+      if (mode === "weekly") {
+        v = 0;
+        for (let k = 0; k < 7; k++) {
+          const dk = dayKey(new Date(dt.getTime() + (k - d) * 86_400_000).getTime());
+          v += agg.byDay.find((x: any) => x[0] === dk)?.[1] ?? 0;
+        }
+      }
+      col.push({ day: key, v });
+    }
+    weeks.push(col);
+  }
+  const hmMax = Math.max(1, ...weeks.flat().map((c) => c.v));
+  const hmColor = (v: number) => {
+    if (v <= 0) return "var(--hm0)";
+    const r = v / hmMax;
+    return r < 0.2 ? "rgba(64,153,255,.3)" : r < 0.45 ? "rgba(64,153,255,.55)" : r < 0.75 ? "rgba(64,153,255,.8)" : "#4099ff";
+  };
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  // Trend (cumulative per model over the selected range).
+  const rangeDays = trendRange === "7" ? 7 : 30;
+  const trendDays: string[] = [];
+  for (let i = rangeDays - 1; i >= 0; i--) trendDays.push(dayKey(today.getTime() - i * 86_400_000));
+  const topModels: string[] = agg.byModel.slice(0, 3).map((m: any) => m[0]);
+  const cumulative = (model: string) => {
+    let acc = 0;
+    const base = [...agg.byDayModel.entries()].filter(([d]: any) => d < trendDays[0]).reduce((sum: number, [d, m]: any) => sum + Number(m.get(model) ?? 0), 0);
+    acc = base;
+    return trendDays.map((d) => { acc += Number(agg.byDayModel.get(d)?.get(model) ?? 0); return acc; });
+  };
+  const series = topModels.map((m, i) => ({ model: m, color: MODEL_COLORS[i % MODEL_COLORS.length], pts: cumulative(m) }));
+  const maxY = Math.max(1, ...series.flatMap((s: any) => s.pts));
+  const W = 640, H = 190, padL = 10, padR = 10, padT = 12, padB = 26;
+  const xy = (idx: number, val: number): [number, number] => [
+    padL + (idx / Math.max(1, trendDays.length - 1)) * (W - padL - padR),
+    padT + (1 - val / maxY) * (H - padT - padB),
+  ];
+  const fmtDay = (key: string) => new Date(`${key}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
+
+  // Donut.
+  const donutTotal = Math.max(1, agg.total);
+  const R = 54, CIRC = 2 * Math.PI * R;
+  let donutAcc = 0;
+  const donutSegs = agg.byModel.map((m: any, i: number) => {
+    const frac = Number(m[1]) / donutTotal;
+    const seg = { model: m[0], value: Number(m[1]), frac, color: MODEL_COLORS[i % MODEL_COLORS.length], dash: frac * CIRC, offset: -donutAcc * CIRC };
+    donutAcc += frac;
+    return seg;
+  });
+
   return (
     <>
-      <div className="usage-stats">
+      <div className="usage-strip">
         {[
-          ["Total tokens", agg.total.toLocaleString()],
-          ["Prompt tokens", agg.prompt.toLocaleString()],
-          ["Completion tokens", agg.completion.toLocaleString()],
-          ["Tasks", String(agg.tasks)],
-          ["Messages", String(agg.messages)],
-        ].map(([label, value]) => (
-          <div key={label} className="usage-stat"><span>{value}</span><small>{label}</small></div>
+          [fmtCompact(agg.total), "Total tokens"],
+          [fmtCompact(agg.peak), "Peak tokens"],
+          [agg.longestMs > 0 ? fmtDurationMs(agg.longestMs) : "—", "Longest session"],
+          [`${agg.currentStreak} d`, "Current streak"],
+          [`${agg.longestStreak} d`, "Longest streak"],
+        ].map(([v, label]) => (
+          <div key={label} className="usage-strip-stat"><span>{v}</span><small>{label}</small></div>
         ))}
       </div>
       <PageCard>
-        <h3 className="settings-card-title">Tokens by day (last task activity)</h3>
-        {agg.byDay.length === 0 && <p className="muted">No usage recorded yet.</p>}
-        <div className="usage-bars">
-          {agg.byDay.slice(-14).map(([day, v]: any) => (
-            <div key={day} className="usage-bar-col" title={`${day}: ${Number(v).toLocaleString()} tokens`}>
-              <div className="usage-bar" style={{ height: `${Math.max(3, Math.round((Number(v) / maxDay) * 96))}px` }} />
-              <small>{day.slice(5)}</small>
+        <div className="settings-card-head">
+          <h3 className="settings-card-title">Token activity</h3>
+          <Segmented options={[["daily", "Daily"], ["weekly", "Weekly"], ["cumulative", "Cumulative"]]} value={mode} onChange={setMode} />
+        </div>
+        {mode === "cumulative" ? (
+          <svg viewBox={`0 0 ${W} 150`} className="trend-svg" role="img" aria-label="Cumulative tokens">
+            {(() => {
+              let acc = 0;
+              const days = weeks.flat().map((c) => c.day);
+              const vals = days.map((d) => { acc += Number(agg.byDay.find((x: any) => x[0] === d)?.[1] ?? 0); return { d, acc }; });
+              const mx = Math.max(1, vals[vals.length - 1]?.acc ?? 1);
+              const pts = vals.map((v, i) => `${padL + (i / Math.max(1, vals.length - 1)) * (W - padL - padR)},${10 + (1 - v.acc / mx) * 110}`).join(" ");
+              return <polyline points={pts} fill="none" stroke="#4099ff" strokeWidth="2" />;
+            })()}
+          </svg>
+        ) : (
+          <>
+            <div className="heatmap" role="img" aria-label="Token activity heatmap">
+              {weeks.map((col, wi) => (
+                <div key={wi} className="hm-col">
+                  {col.map((c) => <span key={c.day} className="hm-cell" title={`${c.day}: ${c.v.toLocaleString()} tokens`} style={{ background: hmColor(c.v) }} />)}
+                </div>
+              ))}
             </div>
+            <div className="hm-months">{months.map((m) => <span key={m}>{m}</span>)}</div>
+          </>
+        )}
+      </PageCard>
+      <div className="settings-card-head">
+        <h3 className="settings-section-title">Time range</h3>
+        <Segmented options={[["7", "Last 7 days"], ["30", "Last 30 days"]]} value={trendRange} onChange={setTrendRange} />
+      </div>
+      <PageCard>
+        <h3 className="settings-card-title">Daily token trend chart</h3>
+        <div className="trend-legend">
+          {series.map((s: any) => (
+            <span key={s.model}><span className="legend-dot" style={{ background: s.color }} /> {s.model}</span>
           ))}
         </div>
+        {series.length === 0 && <p className="muted">No usage in this range yet.</p>}
+        {series.length > 0 && (
+          <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg" role="img" aria-label="Daily token trend">
+            {[0.25, 0.5, 0.75, 1].map((f) => (
+              <line key={f} x1={padL} x2={W - padR} y1={padT + (1 - f) * (H - padT - padB)} y2={padT + (1 - f) * (H - padT - padB)} stroke="var(--border)" strokeDasharray="2 4" />
+            ))}
+            {series.map((s: any) => (
+              <polyline key={s.model} points={s.pts.map((v: number, i: number) => xy(i, v).join(",")).join(" ")} fill="none" stroke={s.color} strokeWidth="2" />
+            ))}
+            <text x={padL} y={H - 6} className="trend-label">{fmtDay(trendDays[0])}</text>
+            <text x={W / 2} y={H - 6} textAnchor="middle" className="trend-label">{fmtDay(trendDays[Math.floor(trendDays.length / 2)])}</text>
+            <text x={W - padR} y={H - 6} textAnchor="end" className="trend-label">{fmtDay(trendDays[trendDays.length - 1])}</text>
+          </svg>
+        )}
       </PageCard>
       <PageCard>
-        <h3 className="settings-card-title">By model</h3>
-        {agg.byModel.map(([m, v]: any) => (
-          <div key={m} className="settings-row"><span className="mono">{m}</span><span className="muted">{Number(v).toLocaleString()} tok</span></div>
-        ))}
+        <h3 className="settings-card-title">Model usage</h3>
+        {donutSegs.length === 0 && <p className="muted">No model usage recorded yet.</p>}
+        {donutSegs.length > 0 && (
+          <div className="donut-wrap">
+            <svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label="Model usage donut">
+              <circle cx="75" cy="75" r={R} fill="none" stroke="var(--surface-hover)" strokeWidth="24" />
+              <g transform="rotate(-90 75 75)">
+                {donutSegs.map((seg: any) => (
+                  <circle key={seg.model} cx="75" cy="75" r={R} fill="none" stroke={seg.color} strokeWidth="24"
+                    strokeDasharray={`${Math.max(0, seg.dash - 2)} ${CIRC}`} strokeDashoffset={seg.offset} />
+                ))}
+              </g>
+              <text x="75" y="80" textAnchor="middle" className="donut-center">{fmtCompact(agg.total)}</text>
+            </svg>
+            <div className="donut-legend">
+              {donutSegs.map((seg: any) => (
+                <div key={seg.model} className="donut-legend-row">
+                  <span className="legend-dot" style={{ background: seg.color }} />
+                  <span className="mono">{seg.model}</span>
+                  <span className="muted">{fmtCompact(seg.value)}</span>
+                  <span className="spacer" />
+                  <span className="muted">{Math.round(seg.frac * 100)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="muted">Prompt tokens {agg.prompt.toLocaleString()} · Completion tokens {agg.completion.toLocaleString()} · {agg.tasks} tasks · {agg.messages} messages (local sessions)</p>
       </PageCard>
     </>
   );

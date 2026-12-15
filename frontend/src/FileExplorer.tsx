@@ -30,6 +30,7 @@ export default function FileExplorer() {
     const rel = dir ? `${dir}/${entry.replace(/\/$/, "")}` : entry.replace(/\/$/, "");
     if (entry.endsWith("/")) { await load(rel); return; }
     if (/\.(png|jpe?g|gif|webp|svg)$/i.test(rel)) { setPreview({ path: rel, text: "", image: true }); return; }
+    if (/\.(exe|dll|zip|tar|gz|7z|pdf|class|jar|ico|woff2?|ttf|otf|mp3|mp4|mov|bin|dat)$/i.test(rel)) { setPreview({ path: rel, text: "Binary file — preview unavailable. Open it from your file manager, or reference it with @ in chat." }); return; }
     if (/\.html?$/i.test(rel) && localStorage.getItem("zcode-browser-open-html") === "1") {
       try {
         const r = await api.execTool("read_file", { path: rel });

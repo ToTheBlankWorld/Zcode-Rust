@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils";
 const Tabs = TabsPrimitive.Root;
 
 const TabsList = React.forwardRef<React.ElementRef<typeof TabsPrimitive.List>, React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>>(({ className, ...props }, ref) => (
-  <TabsPrimitive.List ref={ref} className={cn("inline-flex flex-wrap items-center gap-1", className)} {...props} />
+  <TabsPrimitive.List ref={ref} className={cn("inline-flex max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap", className)} {...props} />
 ));
 TabsList.displayName = "TabsList";
 

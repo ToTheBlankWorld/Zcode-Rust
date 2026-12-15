@@ -792,6 +792,7 @@ export default function App() {
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
+    if (imagePaths.length) pushToast(`Attaching ${imagePaths.length} image(s) as multimodal content`);
     try { await streamChat(sid, sentText, onEvent, ac.signal, model, planMode, imagePaths); }
     catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
     setBusy(false); void refreshSessions();
@@ -1402,6 +1403,7 @@ export default function App() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   <DropdownMenuItem onSelect={() => openPane("files")}>Add files…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { const p = window.prompt("Workspace-relative image path to attach (png/jpg/gif/webp)", "screenshots/"); if (p?.trim()) { setInput((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${p.trim()} `); inputRef.current?.focus(); } }}>Add image by path…</DropdownMenuItem>
                   {cuEnabled && <DropdownMenuItem onSelect={() => void attachScreenshot()}>Take screenshot</DropdownMenuItem>}
                   <DropdownMenuItem onSelect={() => openPane("terminal")}>Open terminal</DropdownMenuItem>
                 </DropdownMenuContent>

@@ -151,6 +151,7 @@ def main() -> int:
     ap.add_argument("--allow-dirty", action="store_true", help="allow a dirty git tree (commits will include it)")
     ap.add_argument("--smoke", action="store_true", help="after publishing, run the install/uninstall/reinstall smoke cycle")
     ap.add_argument("--smoke-installer", default=None, help="standalone: smoke-test this installer file and exit")
+    ap.add_argument("--notes-file", default=None, help="use this file as the release notes instead of generating them from --bullet")
     args = ap.parse_args()
 
     if args.smoke_installer:
@@ -246,7 +247,11 @@ def main() -> int:
     }
     (stage / "latest.json").write_text(json.dumps(latest, indent=2), encoding="utf-8")
     bullets = "\n".join(f"- {b}" for b in args.bullet) or "- Bug fixes and polish."
-    notes = f"""## 🦀 Zcode-Rust v{new_ver}
+    notes = None
+    if args.notes_file:
+        notes = pathlib.Path(args.notes_file).read_text(encoding="utf-8")
+    if notes is None:
+        notes = f"""## 🦀 Zcode-Rust v{new_ver}
 
 The ZCode workspace, rebuilt in Rust — Tauri desktop app with an embedded
 Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.

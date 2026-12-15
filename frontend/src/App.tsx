@@ -229,7 +229,7 @@ export default function App() {
   useEffect(() => {
     const all = [workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean).map(normWs);
     const byLower = new Map<string, string>();
-    for (const w of [...all, ...knownWorkspaces]) {
+    for (const w of [...all, ...knownWorkspaces.map(normWs)]) {
       const key = w.toLowerCase();
       if (!byLower.has(key)) byLower.set(key, w);
     }

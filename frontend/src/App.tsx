@@ -107,6 +107,10 @@ function currentBindings(): Record<string, string> {
 function cleanPath(p: string): string {
   return typeof p === "string" ? p.split("\\\\?\\").join("") : p;
 }
+/** Normalize a workspace path for grouping: forward slashes, no trailing separator. */
+function normWs(p: string): string {
+  return cleanPath(p).replace(/\\/g, "/").replace(/\/+$/, "");
+}
 function baseName(p: string): string {
   const parts = p.replace(/\\\\\?\\/g, "").split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
@@ -223,7 +227,7 @@ export default function App() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    const all = [workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean).map(cleanPath);
+    const all = [workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean).map(normWs);
     const byLower = new Map<string, string>();
     for (const w of [...all, ...knownWorkspaces]) {
       const key = w.toLowerCase();
@@ -637,7 +641,7 @@ export default function App() {
     const map = new Map<string, SessionSummary[]>();
     const displayByLower = new Map<string, string>();
     for (const s of list) {
-      const cleaned = cleanPath(s.workspace) || "—";
+      const cleaned = normWs(s.workspace) || "—";
       const lower = cleaned.toLowerCase();
       if (!displayByLower.has(lower)) displayByLower.set(lower, cleaned);
       const key = displayByLower.get(lower)!;

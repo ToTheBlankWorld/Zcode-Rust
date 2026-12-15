@@ -130,9 +130,50 @@ impl AppState {
                 ]));
             }
         }
+        // Settings → Memory: Workspace Memory off clears file instructions
+        // (personalization below still applies).
+        if let Ok(Some(v)) = self.store.get_setting("workspace_memory") {
+            if v.as_bool() == Some(false) {
+                rt.workspace_instructions.clear();
+            }
+        }
+        if let Ok(Some(v)) = self.store.get_setting("reply_language") {
+            if let Some(lang) = v.as_str() {
+                let lang: String = lang
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(50)
+                    .collect::<String>()
+                    .trim()
+                    .to_string();
+                if !lang.is_empty() {
+                    rt.workspace_instructions =
+                        format!("{}\n\nReply language: {}.", rt.workspace_instructions, lang);
+                }
+            }
+        }
+        if let Ok(Some(v)) = self.store.get_setting("token_budget_reminder") {
+            if v.as_bool() == Some(true) {
+                rt.workspace_instructions = format!(
+                    "{}\n\nToken budget reminder: be concise and conserve context; prefer targeted reads over broad dumps.",
+                    rt.workspace_instructions
+                );
+            }
+        }
+        // Settings → Computer Use: disabled unless explicitly enabled
+        // (matches the original default-off behavior).
+        let cu_enabled = matches!(
+            self.store.get_setting("computer_use_enabled"),
+            Ok(Some(ref v)) if v.as_bool() == Some(true)
+        );
+        if !cu_enabled {
+            rt.disable_tools(&std::collections::HashSet::from([
+                "computer_use".to_string()
+            ]));
+        }
         if let Ok(Some(v)) = self.store.get_setting("personalization") {
             if let Some(text) = v.as_str() {
-                let trimmed: String = text.chars().take(8000).collect();
+                let trimmed: String = text.chars().take(100_000).collect();
                 let trimmed = trimmed.trim();
                 if !trimmed.is_empty() {
                     rt.workspace_instructions = format!(
@@ -330,6 +371,51 @@ async fn put_settings(
             continue;
         }
         let _ = st.store.set_setting(k, v);
+    }
+    // Live-apply environment-backed settings: terminal shell is read per
+    // spawn (ZCODE_TERMINAL_SHELL) and reqwest clients are built per call,
+    // so these take effect without a restart.
+    if let Some(shell) = body.values.get("terminal_shell").and_then(|v| v.as_str()) {
+        let mapped = match shell {
+            "powershell" => Some("powershell.exe"),
+            "cmd" => Some("cmd.exe"),
+            "gitbash" => {
+                let candidate = std::path::PathBuf::from(r"C:\Program Files\Git\bin\bash.exe");
+                if candidate.exists() {
+                    // SAFETY: value is a static literal we just checked exists.
+                    Some(
+                        Box::leak(candidate.to_string_lossy().into_owned().into_boxed_str())
+                            as &str,
+                    )
+                } else {
+                    Some("bash.exe")
+                }
+            }
+            _ => Some("cmd.exe"), // auto
+        };
+        if let Some(m) = mapped {
+            std::env::set_var("ZCODE_TERMINAL_SHELL", m);
+        }
+    }
+    if let Some(proxy) = body.values.get("http_proxy") {
+        let val = proxy.as_str().unwrap_or("").trim();
+        for key in ["HTTP_PROXY", "http_proxy"] {
+            if val.is_empty() {
+                std::env::remove_var(key);
+            } else {
+                std::env::set_var(key, val);
+            }
+        }
+    }
+    if let Some(no_proxy) = body.values.get("no_proxy") {
+        let val = no_proxy.as_str().unwrap_or("").trim();
+        for key in ["NO_PROXY", "no_proxy"] {
+            if val.is_empty() {
+                std::env::remove_var(key);
+            } else {
+                std::env::set_var(key, val);
+            }
+        }
     }
     Json(json!({"saved": body.values.len()})).into_response()
 }

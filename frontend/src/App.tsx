@@ -73,6 +73,9 @@ function relTime(ts: number): string {
   if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
   return `${Math.floor(d / 86_400_000)}d`;
 }
+function cleanPath(p: string): string {
+  return typeof p === "string" ? p.split("\\\\?\\").join("") : p;
+}
 function baseName(p: string): string {
   const parts = p.replace(/\\\\\?\\/g, "").split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
@@ -91,7 +94,7 @@ function toolSummary(name: string | undefined, output: string, argsJson: string)
   try { args = JSON.parse(argsJson || "{}"); } catch { /* ignore */ }
   let out: any = null;
   try { out = JSON.parse(output); } catch { /* plain text */ }
-  const path = args?.path ?? out?.path;
+  const path = cleanPath(args?.path ?? out?.path ?? "");
   switch (name) {
     case "read_file": return `Read ${path ?? "file"}${out?.bytes ? ` · ${out.bytes} bytes` : ""}`;
     case "write_file": return `Wrote ${path ?? "file"}${out?.bytes_written ? ` · ${out.bytes_written} bytes` : ""}`;
@@ -111,7 +114,7 @@ function toolCallLabel(name: string | undefined, argsJson: string): string {
   let args: any = {};
   try { args = JSON.parse(argsJson || "{}"); } catch { /* ignore */ }
   if (name === "bash") return `$ ${args.command ?? ""}`;
-  if (args.path) return `${name} ${args.path}`;
+  if (args.path) return `${name} ${cleanPath(args.path)}`;
   if (args.query) return `grep “${args.query}”`;
   if (args.op) return `git ${args.op}`;
   if (args.pattern) return `glob ${args.pattern}`;
@@ -538,7 +541,7 @@ export default function App() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {workspaces.map((w) => (
-                <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{w}</DropdownMenuItem>
+                <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{cleanPath(w)}</DropdownMenuItem>
               ))}
               <DropdownMenuItem onSelect={() => void changeWorkspace("__custom__")}>Custom path…</DropdownMenuItem>
             </DropdownMenuContent>
@@ -578,16 +581,16 @@ export default function App() {
                     <span className="tool-summary">{toolSummary(m.toolName, m.content, callArgs)}</span>
                     <span className="tool-chev">{expanded ? "▾" : "▸"}</span>
                   </button>
-                  {expanded && <pre className="tool-raw">{m.content}</pre>}
+                  {expanded && <pre className="tool-raw">{cleanPath(m.content)}</pre>}
                 </div>
               );
             }
             return (
               <article key={i} className={`msg group relative ${m.role}`}>
                 <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
-                {m.role !== "assistant" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
+                {m.role !== "assistant" && m.role !== "user" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
                 {m.role === "assistant" ? (<>
-                  {renderRich(m.content)}{busy && i === messages.length - 1 && <span className="stream-caret" aria-hidden />}
+                  {renderRich(cleanPath(m.content))}{busy && i === messages.length - 1 && <span className="stream-caret" aria-hidden />}
                   {extractUrls(m.content).map((u) => {
                     let host = u;
                     try { host = new URL(u).host; } catch { /* keep raw */ }
@@ -599,7 +602,7 @@ export default function App() {
                       </div>
                     );
                   })}
-                </>) : <pre>{m.content}</pre>}
+                </>) : <pre>{cleanPath(m.content)}</pre>}
               </article>
             );
           })}

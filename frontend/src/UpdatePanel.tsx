@@ -16,7 +16,7 @@ export default function UpdatePanel() {
       const { check } = await import("@tauri-apps/plugin-updater");
       const update = await check();
       if (!update) {
-        setMsg("updates: you are up to date (or updates are not configured in this build)");
+        setMsg("updates: you are up to date");
         return;
       }
       setMsg(`updates: v${update.version} available — downloading…`);

@@ -97,7 +97,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .msg { max-width: 1150px; width: 100%; align-self: center; }
 .msg pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 15px; line-height: 1.7; }
 .rich { font-size: 15px; }
-.msg.user { align-self: flex-end; width: auto; max-width: 75%; background: var(--surface); border-radius: 14px; padding: 10px 14px; }
+.msg.user { align-self: flex-end; width: auto; max-width: 75%; background: rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 10px 14px; }
 .msg.assistant { background: transparent; }
 .msg.tool_result, .msg.tool_call { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .msg.error { background: #2a1215; border: 1px solid #5b1d22; border-radius: 10px; padding: 10px 12px; color: #f3b8b8; }
@@ -314,3 +314,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .session-row { animation: rise-in .22s ease both; }
 .composer-card { animation: rise-in .3s ease both; }
 .app-header { animation: fade-in .25s ease both; }
+
+:root[data-theme="light"] .msg.user { background: rgba(10, 10, 10, 0.06); }
+.ws-pill { border-radius: 999px; }
+.composer-card:focus-within { border-color: rgba(250, 250, 250, 0.22); box-shadow: 0 10px 34px rgba(0, 0, 0, .4); }
+:root[data-theme="light"] .composer-card:focus-within { border-color: rgba(10, 10, 10, 0.25); }
+.stream-caret::after { content: "▍"; color: var(--accent); animation: caret-blink 1s steps(1) infinite; margin-left: 1px; }
+@keyframes caret-blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }

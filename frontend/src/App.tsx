@@ -459,11 +459,7 @@ export default function App() {
         </div>
         <nav className="nav">
           <button className="nav-item" onClick={() => void newSession()}><IconSparkle /> <span className="nav-label">New task</span> <kbd>Ctrl+N</kbd></button>
-          <button className={`nav-item ${paneTab === "files" ? "active" : ""}`} onClick={() => openPane("files")}><IconFolder /> <span className="nav-label">Files</span></button>
           <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> <span className="nav-label">Plugins &amp; skills</span></button>
-          <button className={`nav-item ${paneTab === "mcp" ? "active" : ""}`} onClick={() => openPane("mcp")}><IconWrench /> <span className="nav-label">MCP servers</span></button>
-          <button className={`nav-item ${paneTab === "terminal" ? "active" : ""}`} onClick={() => openPane("terminal")}><IconTerminal /> <span className="nav-label">Terminal</span></button>
-          <button className={`nav-item ${paneTab === "git" ? "active" : ""}`} onClick={() => openPane("git")}><IconGit /> <span className="nav-label">Git changes</span></button>
           <button className="nav-item" onClick={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}><IconCommand /> <span className="nav-label">Command palette</span> <kbd>Ctrl+K</kbd></button>
         </nav>
         <div className="task-head">
@@ -524,20 +520,6 @@ export default function App() {
 
       <main className={`main ${empty ? "is-empty" : ""}`}>
         <header className="app-header">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="ws-trigger" aria-label="Workspace">
-                <IconFolder /> <span className="ws-trigger-text">{baseName(workspacePath) || "Workspace"}</span> <IconChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {workspaces.map((w) => (
-                <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{w}</DropdownMenuItem>
-              ))}
-              <DropdownMenuItem onSelect={() => void changeWorkspace("__custom__")}>Custom path…</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <span className="header-sep" aria-hidden />
           <span className="header-title">{sessions.find((s) => s.id === activeId)?.title ?? "New task"}</span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
@@ -548,6 +530,19 @@ export default function App() {
             </DropdownMenuContent>
           </DropdownMenu>
           <span className="spacer" />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="ws-pill" aria-label="Workspace">
+                <IconFolder /> <span className="ws-trigger-text">{baseName(workspacePath) || "Workspace"}</span> <IconChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {workspaces.map((w) => (
+                <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{w}</DropdownMenuItem>
+              ))}
+              <DropdownMenuItem onSelect={() => void changeWorkspace("__custom__")}>Custom path…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>
           <Tip label="Documentation"><a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a></Tip>
           <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
@@ -592,7 +587,7 @@ export default function App() {
                 <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
                 {m.role !== "assistant" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
                 {m.role === "assistant" ? (<>
-                  {renderRich(m.content)}
+                  {renderRich(m.content)}{busy && i === messages.length - 1 && <span className="stream-caret" aria-hidden />}
                   {extractUrls(m.content).map((u) => {
                     let host = u;
                     try { host = new URL(u).host; } catch { /* keep raw */ }
@@ -642,7 +637,6 @@ export default function App() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="spacer" />
-              <Badge tone="rust" className="hidden lg:inline-flex">{providerKind}</Badge>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="model-trigger" aria-label="Select model" title={model}>

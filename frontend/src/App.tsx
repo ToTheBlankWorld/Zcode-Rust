@@ -10,7 +10,7 @@ import GitPanel from "./GitPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconShare, IconHelp,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -149,6 +149,8 @@ export default function App() {
   const [paneTab, setPaneTab] = useState<PaneTab>(null);
   const [paneWidth, setPaneWidth] = useState(() => Number(localStorage.getItem("zcode-pane-width") ?? 372));
   const [searchQ, setSearchQ] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [timeFilter, setTimeFilter] = useState<"all" | "today" | "week">("all");
   const [booted, setBooted] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("zcode-sidebar") === "collapsed");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -426,7 +428,9 @@ export default function App() {
 
   const grouped = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    const list = sessions.filter((s) => !q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q));
+    const now = Date.now();
+    const list = sessions.filter((s) => (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q))
+      && (timeFilter === "all" || (timeFilter === "today" ? now - s.updated_at < 86_400_000 : now - s.updated_at < 7 * 86_400_000)));
     const map = new Map<string, SessionSummary[]>();
     for (const s of list) {
       const key = s.workspace || "—";
@@ -434,7 +438,7 @@ export default function App() {
       map.get(key)!.push(s);
     }
     return [...map.entries()];
-  }, [sessions, searchQ]);
+  }, [sessions, searchQ, timeFilter]);
   const workspaces = useMemo(() => [...new Set([workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean))], [sessions, workspacePath]);
   const empty = messages.length === 0 && pendingApprovals.length === 0;
 
@@ -463,9 +467,25 @@ export default function App() {
           <button className="nav-item" onClick={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}><IconCommand /> <span className="nav-label">Command palette</span> <kbd>Ctrl+K</kbd></button>
         </nav>
         <div className="task-head">
-          <span>Tasks</span>
-          <label className="search-box"><IconSearch /><input value={searchQ} onChange={(e) => setSearchQ(e.target.value)} placeholder="Search tasks" aria-label="Search tasks" /></label>
+          <span>Task list</span>
+          <span className="task-head-actions">
+            <Tip label="Search tasks"><button className="icon-btn" aria-label="Search tasks" onClick={() => setSearchOpen((v) => !v)}><IconSearch /></button></Tip>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Filter tasks"><IconSliders /></button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem checked={timeFilter === "all"} onSelect={() => setTimeFilter("all")}>All tasks</DropdownMenuItem>
+                <DropdownMenuItem checked={timeFilter === "today"} onSelect={() => setTimeFilter("today")}>Today</DropdownMenuItem>
+                <DropdownMenuItem checked={timeFilter === "week"} onSelect={() => setTimeFilter("week")}>This week</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </span>
         </div>
+        {searchOpen && (
+          <div className="search-row">
+            <IconSearch />
+            <input autoFocus value={searchQ} onChange={(e) => setSearchQ(e.target.value)} placeholder="Search tasks…" aria-label="Search tasks" />
+          </div>
+        )}
         <div className="session-list">
           {grouped.map(([ws, list]) => (
             <div key={ws} className="project-group">
@@ -493,8 +513,9 @@ export default function App() {
           {sessions.length > 0 && grouped.length === 0 && <p className="muted pad">No tasks match “{searchQ}”.</p>}
         </div>
         <div className="sidebar-foot">
+          <img className="avatar-img" src="icon.png" alt="" />
           <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
-          <span className="status-text">{online ? "Local server" : "Offline"}</span>
+          <span className="status-text">{online ? "Local workspace" : "Offline"}</span>
           <span className="spacer" />
           <Tip label={theme === "dark" ? "Light theme" : "Dark theme"}><button className="icon-btn" aria-label="Toggle theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <IconSun /> : <IconMoon />}</button></Tip>
           <Tip label="Settings"><button className={`icon-btn ${paneTab === "settings" ? "active" : ""}`} aria-label="Settings" onClick={() => openPane("settings")}><IconGear /></button></Tip>
@@ -518,12 +539,20 @@ export default function App() {
           </DropdownMenu>
           <span className="header-sep" aria-hidden />
           <span className="header-title">{sessions.find((s) => s.id === activeId)?.title ?? "New task"}</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => { const s = sessions.find((x) => x.id === activeId); if (s) void renameSession(s.id, { stopPropagation: () => {} } as React.MouseEvent); }}>Rename conversation</DropdownMenuItem>
+              <DropdownMenuItem onSelect={exportSession}>Export as Markdown</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { if (activeId) void deleteSession(activeId, { stopPropagation: () => {} } as React.MouseEvent); }}>Delete conversation</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <span className="spacer" />
           <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>
           <Tip label="Documentation"><a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a></Tip>
           <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
         </header>
-        <div className="messages">
+        <div className="messages" key={activeId}>
           {empty && (
             <div className="empty-hero">
               <h2>{greeting()}</h2>
@@ -617,7 +646,7 @@ export default function App() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="model-trigger" aria-label="Select model" title={model}>
-                    <span className="model-trigger-text">{model}</span>
+                    <span className="model-trigger-text">{model}{providerKind === "openai" ? <span className="model-on"> On</span> : null}</span>
                     <IconChevronDown />
                   </Button>
                 </DropdownMenuTrigger>

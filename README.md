@@ -45,8 +45,10 @@
 |---|---|
 | ![Main window](screenshots/01-main-window.png) | ![Chat interface](screenshots/02-chat-interface.png) |
 | *Main window — empty state, composer with project / permission / model selectors* | *Live conversation — Muse Ember via OpenRouter, with tool execution* |
-| ![Provider settings](screenshots/04-provider-settings.png) | ![Terminal workspace](screenshots/08-terminal-workspace.png) |
-| *Settings — provider profile & OS-keyring credential (secret never shown)* | *Integrated PTY terminal — real cmd.exe session* |
+| ![Model settings](screenshots/12-settings-models.png) | ![Terminal workspace](screenshots/08-terminal-workspace.png) |
+| *Model settings — official Z.ai + custom providers, live model lists* | *Integrated PTY terminal — real cmd.exe session* |
+| ![Git changes](screenshots/11-git-changes.png) | ![Boot splash](screenshots/12-boot-splash.png) |
+| *Git changes panel — status, diff, stage/commit, checkpoints* | *Boot splash opening animation* |
 | ![Light theme](screenshots/03-light-theme.png) | ![Installed application](screenshots/installed-live.png) |
 | *Light theme (persisted across restarts)* | *Installed app with persisted live session* |
 

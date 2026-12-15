@@ -214,6 +214,14 @@ impl AgentRuntime {
         }
         self.tools = filtered;
     }
+    /// Remove user-disabled tools from the registry (Settings → Behavior and
+    /// tools). Applied per-turn by the server from the `disabled_tools`
+    /// setting, so the model cannot call them at all.
+    pub fn disable_tools(&mut self, names: &std::collections::HashSet<String>) {
+        for name in names {
+            self.tools.remove(name);
+        }
+    }
     pub fn system_prompt(&self, workspace: &str) -> String {
         format!("You are Zcode-Rust, a coding agent working in workspace: {workspace}\nUse the available tools to read and modify files, run commands, and inspect git state. Prefer small, verifiable edits. Never invent file contents; read files before editing them. When a tool result is provided, continue from it instead of repeating the call.{}{}{}", self.workspace_instructions_text(), if self.plan_mode { "\nPLAN MODE: You are in plan mode. Investigate the workspace with read-only tools, then present a concise step-by-step plan (files to touch, approach, verification). Do not edit files or run mutating commands in this turn." } else { "" }, self.extension_context)
     }

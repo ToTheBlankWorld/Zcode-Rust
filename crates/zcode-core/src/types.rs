@@ -115,6 +115,9 @@ pub struct Session {
     /// Remote host this session is routed to (None = local execution).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_id: Option<String>,
+    /// Archived tasks stay stored but leave the task list (Settings → Archive management).
+    #[serde(default)]
+    pub archived: bool,
     pub messages: Vec<Message>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -130,6 +133,7 @@ impl Session {
             workspace: workspace.into(),
             model: model.into(),
             host_id: None,
+            archived: false,
             messages: Vec::new(),
             created_at: t,
             updated_at: t,

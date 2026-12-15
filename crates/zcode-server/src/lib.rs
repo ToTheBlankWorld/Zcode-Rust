@@ -109,6 +109,30 @@ impl AppState {
             &self.config.data_dir,
             &disabled,
         );
+        // Settings → Behavior and tools / Personalization, applied per turn.
+        if let Ok(Some(v)) = self.store.get_setting("disabled_tools") {
+            if let Some(arr) = v.as_array() {
+                let names: std::collections::HashSet<String> = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+                if !names.is_empty() {
+                    rt.disable_tools(&names);
+                }
+            }
+        }
+        if let Ok(Some(v)) = self.store.get_setting("personalization") {
+            if let Some(text) = v.as_str() {
+                let trimmed: String = text.chars().take(8000).collect();
+                let trimmed = trimmed.trim();
+                if !trimmed.is_empty() {
+                    rt.workspace_instructions = format!(
+                        "{}\n\nUser personalization instructions:\n{}",
+                        rt.workspace_instructions, trimmed
+                    );
+                }
+            }
+        }
         {
             let log = self.audit_log.clone();
             rt.audit_sink = Some(std::sync::Arc::new(move |v: Value| {
@@ -188,6 +212,7 @@ struct SessionSummary {
     model: String,
     updated_at: i64,
     message_count: usize,
+    archived: bool,
 }
 fn summary(s: &Session) -> SessionSummary {
     SessionSummary {
@@ -197,6 +222,7 @@ fn summary(s: &Session) -> SessionSummary {
         model: s.model.clone(),
         updated_at: s.updated_at,
         message_count: s.messages.len(),
+        archived: s.archived,
     }
 }
 
@@ -1464,6 +1490,45 @@ async fn activate_profile(
 }
 
 #[derive(Deserialize)]
+pub struct ArchiveBody {
+    pub archived: bool,
+}
+async fn archive_session(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<ArchiveBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    match st.store.load_session(&id) {
+        Ok(Some(mut s)) => {
+            s.archived = body.archived;
+            s.touch();
+            match st.store.save_session(&s) {
+                Ok(()) => Json(json!({"session": s})).into_response(),
+                Err(e) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+                    .into_response(),
+            }
+        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "session not found"})),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct RenameBody {
     pub title: String,
 }
@@ -1856,7 +1921,10 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/sessions", get(list_sessions).post(create_session))
         .route(
             "/api/sessions/:id",
-            get(get_session).delete(delete_session).put(rename_session),
+            get(get_session)
+                .delete(delete_session)
+                .put(rename_session)
+                .post(archive_session),
         )
         .route("/api/sessions/:id/chat", post(chat_sse))
         .route("/api/sessions/:id/cancel", post(cancel_session))

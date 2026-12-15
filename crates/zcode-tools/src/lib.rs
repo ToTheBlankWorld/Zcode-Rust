@@ -1276,6 +1276,10 @@ impl ToolRegistry {
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.get(name).cloned()
     }
+    /// Remove a tool from the registry; returns true if it was present.
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.tools.remove(name).is_some()
+    }
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut v: Vec<ToolSpec> = self.tools.values().map(|t| t.spec()).collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));

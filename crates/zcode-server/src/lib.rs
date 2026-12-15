@@ -1981,6 +1981,46 @@ async fn get_raw_file(
     ([(axum::http::header::CONTENT_TYPE, ctype)], bytes).into_response()
 }
 
+#[derive(Deserialize)]
+pub struct HookRunBody {
+    pub event: String,
+    #[serde(default)]
+    pub plugin: Option<String>,
+    #[serde(default)]
+    pub input: Option<Value>,
+}
+async fn run_hooks_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<HookRunBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if !matches!(body.event.as_str(), "on_turn_start" | "on_tool_call") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("unknown hook event '{}'", body.event)})),
+        )
+            .into_response();
+    }
+    let rt = st.runtime();
+    let input = body.input.unwrap_or_else(|| json!({"manual": true}));
+    let mut results: Vec<Value> = rt
+        .run_hooks_detailed(&body.event, input)
+        .await
+        .into_iter()
+        .filter(|r| body.plugin.as_deref().map(|p| p == r.plugin).unwrap_or(true))
+        .map(|r| {
+            json!({"plugin": r.plugin, "event": r.event, "exit_code": r.exit_code, "stdout": r.stdout, "stderr": r.stderr})
+        })
+        .collect();
+    if results.is_empty() {
+        results.push(json!({"note": "no enabled plugin hooks matched"}));
+    }
+    Json(json!({"results": results})).into_response()
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -2019,6 +2059,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
         .route("/api/files/raw", get(get_raw_file))
+        .route("/api/extensions/hooks/run", post(run_hooks_ep))
         .route(
             "/api/mcp/servers",
             get(list_mcp_servers).post(upsert_mcp_server),

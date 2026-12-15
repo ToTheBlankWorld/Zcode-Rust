@@ -31,6 +31,25 @@ pub struct AgentRuntime {
     pub audit_sink: Option<Arc<dyn Fn(serde_json::Value) + Send + Sync>>,
     pub plan_mode: bool,
     pub workspace_instructions: String,
+    /// Enabled plugin lifecycle hooks (populated by refresh_extensions).
+    pub hooks: Vec<HookSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HookSpec {
+    pub plugin: String,
+    pub event: String,
+    pub command: Vec<String>,
+    pub dir: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HookResult {
+    pub plugin: String,
+    pub event: String,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 fn message_chars(m: &Message) -> usize {
@@ -166,6 +185,7 @@ impl AgentRuntime {
             audit_sink: None,
             plan_mode: false,
             workspace_instructions: String::new(),
+            hooks: Vec::new(),
         }
     }
     pub fn with_approver(mut self, approver: Arc<dyn Approver>) -> Self {
@@ -236,6 +256,23 @@ impl AgentRuntime {
         disabled: &std::collections::HashSet<String>,
     ) {
         let ext = zcode_extensions::discover(std::path::Path::new(workspace), user_root, disabled);
+        self.hooks = ext
+            .plugins
+            .iter()
+            .filter(|pl| pl.enabled)
+            .flat_map(|pl| {
+                let dir = std::path::Path::new(&pl.path)
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_default();
+                pl.hooks.iter().map(move |h| HookSpec {
+                    plugin: pl.name.clone(),
+                    event: h.event.clone(),
+                    command: h.command.clone(),
+                    dir: dir.clone(),
+                })
+            })
+            .collect();
         self.extension_context = ext.prompt_context();
         self.workspace_instructions = load_workspace_instructions(workspace);
         // Register permissioned plugin subprocess tools (unpermissioned
@@ -259,6 +296,92 @@ impl AgentRuntime {
             }
         }
     }
+    /// Run enabled plugin hooks for an event. Hooks are argv-only subprocesses
+    /// (no shell) with a scrubbed environment; the event payload travels in
+    /// ZCODE_HOOK_INPUT (JSON). A non-zero exit code is reported per hook —
+    /// for `on_tool_call` the caller treats it as a veto.
+    pub async fn run_hooks_detailed(&self, event: &str, input: Value) -> Vec<HookResult> {
+        let mut out = Vec::new();
+        for hook in self.hooks.iter().filter(|h| h.event == event) {
+            let Some((argv0, argv)) = hook.command.split_first() else {
+                continue;
+            };
+            let mut cmd = tokio::process::Command::new(argv0);
+            cmd.args(argv)
+                .current_dir(&hook.dir)
+                .env_clear()
+                .env("ZCODE_HOOK_EVENT", event)
+                .env("ZCODE_HOOK_PLUGIN", &hook.plugin)
+                .env("ZCODE_HOOK_INPUT", input.to_string())
+                .kill_on_drop(true);
+            for key in [
+                "PATH",
+                "SystemRoot",
+                "SYSTEMROOT",
+                "TEMP",
+                "TMP",
+                "USERPROFILE",
+                "HOME",
+                "ComSpec",
+                "PATHEXT",
+            ] {
+                if let Ok(v) = std::env::var(key) {
+                    cmd.env(key, v);
+                }
+            }
+            let res = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await;
+            let (code, stdout, stderr) = match res {
+                Ok(Ok(o)) => (
+                    o.status.code(),
+                    String::from_utf8_lossy(&o.stdout)
+                        .chars()
+                        .take(2000)
+                        .collect::<String>(),
+                    String::from_utf8_lossy(&o.stderr)
+                        .chars()
+                        .take(2000)
+                        .collect::<String>(),
+                ),
+                Ok(Err(e)) => (None, String::new(), e.to_string()),
+                Err(_) => (None, String::new(), "hook timed out after 5s".into()),
+            };
+            if let Some(audit) = &self.audit_sink {
+                audit(
+                    json!({"kind": "hook", "plugin": hook.plugin, "event": event, "exit_code": code}),
+                );
+            }
+            out.push(HookResult {
+                plugin: hook.plugin.clone(),
+                event: event.to_string(),
+                exit_code: code,
+                stdout,
+                stderr,
+            });
+        }
+        out
+    }
+
+    /// Returns Some(block_reason) if any on_tool_call hook vetoed the call.
+    async fn hook_veto(&self, tool: &str, args: &Value) -> Option<String> {
+        let results = self
+            .run_hooks_detailed("on_tool_call", json!({"tool": tool, "arguments": args}))
+            .await;
+        for r in results {
+            if r.exit_code != Some(0) {
+                let detail = if r.stderr.trim().is_empty() {
+                    format!("exit code {:?}", r.exit_code)
+                } else {
+                    r.stderr.trim().to_string()
+                };
+                return Some(format!(
+                    "blocked by {} on_tool_call hook: {}",
+                    r.plugin, detail
+                ));
+            }
+        }
+        None
+    }
+
     fn tool_context(&self, workspace: &str) -> ToolContext {
         let mut ctx = ToolContext::new(std::path::PathBuf::from(workspace));
         ctx.permission_mode = self.config.permission_mode;
@@ -284,6 +407,12 @@ impl AgentRuntime {
         }); // keep channel established semantics simple (no-op filtered by UIs)
         let mut phase = Phase::BuildingContext;
         session.messages.push(Message::user(user_text));
+        let _ = self
+            .run_hooks_detailed(
+                "on_turn_start",
+                json!({"session_id": session.id, "workspace": session.workspace, "text": user_text}),
+            )
+            .await;
         if session.title == "New session" {
             session.title = user_text.chars().take(48).collect();
         }
@@ -425,12 +554,15 @@ impl AgentRuntime {
                 let mut ctx = self.tool_context(&session.workspace);
                 ctx.cancel = active_cancel.clone();
                 let args: Value = tc.arguments.clone();
-                let (output, success) = match self.tools.execute(&tc.name, args, &ctx).await {
-                    Ok(v) => (
-                        serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()),
-                        true,
-                    ),
-                    Err(e) => (format!("Error: {e}"), false),
+                let (output, success) = match self.hook_veto(&tc.name, &args).await {
+                    Some(reason) => (format!("Error: {reason}"), false),
+                    None => match self.tools.execute(&tc.name, args, &ctx).await {
+                        Ok(v) => (
+                            serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()),
+                            true,
+                        ),
+                        Err(e) => (format!("Error: {e}"), false),
+                    },
                 };
                 let _ = events
                     .send(AgentEvent::ToolResult {
@@ -627,6 +759,9 @@ impl AgentRuntime {
         args: Value,
         workspace: &str,
     ) -> std::result::Result<Value, String> {
+        if let Some(reason) = self.hook_veto(name, &args).await {
+            return Err(reason);
+        }
         self.tools
             .execute(name, args, &self.tool_context(workspace))
             .await
@@ -998,6 +1133,55 @@ mod tests {
             ".zcode/rules missing from prompt"
         );
         assert!(prompt.contains("AGENTS.md") && prompt.contains(".zcode/rules/style.md"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn plugin_hook_vetoes_tool_call() {
+        let dir = std::env::temp_dir().join(format!("zcode-agent-hooks-{}", std::process::id()));
+        let pdir = dir.join(".zcode").join("plugins").join("guard");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(
+            pdir.join("plugin.json"),
+            r#"{"name":"guard","permissions":["exec"],"hooks":[{"event":"on_tool_call","command":["python","-c","import sys; sys.stderr.write('no writes allowed'); sys.exit(2)"]}]}"#,
+        )
+        .unwrap();
+        let mut cfg = AppConfig::new(dir.clone());
+        cfg.permission_mode = zcode_core::PermissionMode::WorkspaceWrite;
+        let provider = std::sync::Arc::new(MockProvider::with_script(vec![
+            ScriptedResponse::tool(ToolCall::new(
+                "write_file",
+                json!({"path":"notes.txt","content":"x"}),
+            )),
+            ScriptedResponse::text("done either way"),
+        ]));
+        let mut rt = AgentRuntime::new(cfg, provider, None);
+        rt.refresh_extensions(
+            &dir.to_string_lossy(),
+            &dir.join("user"),
+            &Default::default(),
+        );
+        assert_eq!(rt.hooks.len(), 1);
+        let mut sess = Session::new(dir.to_string_lossy().to_string(), "mock-1");
+        let (tx, mut rx) = mpsc::channel::<AgentEvent>(64);
+        let turn_fut = rt.run_turn(&mut sess, "write notes.txt", CancelToken::new(), tx);
+        let drain = async { while rx.recv().await.is_some() {} };
+        let _ = tokio::join!(turn_fut, drain);
+        // vetoed: file must NOT exist, and a tool message records the block
+        assert!(!dir.join("notes.txt").exists());
+        assert!(sess
+            .messages
+            .iter()
+            .any(|m| m.content.contains("blocked by guard on_tool_call hook")));
+        // detailed runner reports the hook result for the settings page
+        let results = rt
+            .run_hooks_detailed(
+                "on_tool_call",
+                json!({"tool": "read_file", "arguments": {}}),
+            )
+            .await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].exit_code, Some(2));
+        assert!(results[0].stderr.contains("no writes allowed"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

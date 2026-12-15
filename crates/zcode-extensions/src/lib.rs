@@ -29,7 +29,20 @@ pub struct PluginInfo {
     pub tools: Vec<PluginToolDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<PluginHookDef>,
 }
+
+/// A lifecycle hook declared in plugin.json: `{"event": "...", "command": ["argv0", ...]}`.
+/// Execution is argv-only (no shell), gated on the plugin's `exec` capability.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginHookDef {
+    pub event: String,
+    pub command: Vec<String>,
+}
+
+/// Events the runtime actually fires.
+pub const KNOWN_HOOK_EVENTS: &[&str] = &["on_turn_start", "on_tool_call"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginToolDef {
@@ -304,6 +317,55 @@ pub fn discover(workspace: &Path, user_root: &Path, disabled: &HashSet<String>) 
                             }
                             tools = kept;
                         }
+                        let mut hooks: Vec<PluginHookDef> = Vec::new();
+                        if let Some(arr) = v.get("hooks").and_then(|x| x.as_array()) {
+                            if arr.is_empty() {
+                                // nothing declared
+                            } else if !permissions.iter().any(|perm| perm == "exec") {
+                                ext.diagnostics.push(format!(
+                                    "plugin {name}: declares {} hook(s) but lacks 'exec' capability; hooks skipped",
+                                    arr.len()
+                                ));
+                            } else {
+                                for hv in arr {
+                                    let event = hv
+                                        .get("event")
+                                        .and_then(|x| x.as_str())
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let command: Vec<String> = hv
+                                        .get("command")
+                                        .and_then(|x| x.as_array())
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    if !KNOWN_HOOK_EVENTS.contains(&event.as_str()) {
+                                        ext.diagnostics.push(format!(
+                                            "plugin {name}: unknown hook event '{event}' (on_turn_start|on_tool_call), skipped"
+                                        ));
+                                        continue;
+                                    }
+                                    if command.is_empty() {
+                                        ext.diagnostics.push(format!(
+                                            "plugin {name}: hook {event} missing command, skipped"
+                                        ));
+                                        continue;
+                                    }
+                                    if command[0].chars().any(|c| {
+                                        matches!(c, ';' | '&' | '|' | '`' | '$' | '<' | '>')
+                                    }) {
+                                        ext.diagnostics.push(format!(
+                                            "plugin {name}: hook {event} argv[0] contains shell metacharacters, skipped"
+                                        ));
+                                        continue;
+                                    }
+                                    hooks.push(PluginHookDef { event, command });
+                                }
+                            }
+                        }
                         ext.plugins.push(PluginInfo {
                             name: name.clone(),
                             version: v
@@ -323,6 +385,7 @@ pub fn discover(workspace: &Path, user_root: &Path, disabled: &HashSet<String>) 
                             commands,
                             tools,
                             permissions,
+                            hooks,
                         });
                     }
                     Err(e) => ext.diagnostics.push(format!(
@@ -535,6 +598,52 @@ mod tests {
             ext.diagnostics
         );
         assert_eq!(ext.plugins[0].tools.len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn plugin_hooks_parsed_and_gated() {
+        let base = std::env::temp_dir().join(format!("zcode-ext-hooks-{}", std::process::id()));
+        let ws = base.join("ws");
+        let pdir = ws.join(".zcode").join("plugins").join("hooked");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(
+            pdir.join("plugin.json"),
+            r#"{"name":"hooked","permissions":["exec"],"hooks":[{"event":"on_tool_call","command":["python","hook.py"]},{"event":"bogus_event","command":["python","x.py"]},{"event":"on_turn_start","command":[]}]}"#,
+        )
+        .unwrap();
+        let other = ws.join(".zcode").join("plugins").join("noexec");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            other.join("plugin.json"),
+            r#"{"name":"noexec","hooks":[{"event":"on_tool_call","command":["python","hook.py"]}]}"#,
+        )
+        .unwrap();
+        let ext = discover(&ws, &(base.join("user")), &HashSet::new());
+        let hooked = ext
+            .plugins
+            .iter()
+            .find(|p| p.name == "hooked")
+            .expect("hooked plugin");
+        assert_eq!(hooked.hooks.len(), 1);
+        assert_eq!(hooked.hooks[0].event, "on_tool_call");
+        assert!(
+            ext.diagnostics
+                .iter()
+                .any(|d| d.contains("unknown hook event 'bogus_event'")),
+            "{:?}",
+            ext.diagnostics
+        );
+        let noexec = ext
+            .plugins
+            .iter()
+            .find(|p| p.name == "noexec")
+            .expect("noexec plugin");
+        assert!(noexec.hooks.is_empty());
+        assert!(
+            ext.diagnostics.iter().any(|d| d.contains("lacks 'exec'")),
+            "{:?}",
+            ext.diagnostics
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

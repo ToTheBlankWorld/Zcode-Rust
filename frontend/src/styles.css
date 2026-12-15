@@ -360,7 +360,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* pane tab bar: single horizontally-scrollable row (original side-pane chrome) */
 .pane-head { flex-wrap: nowrap; }
-.pane-head > [role="tablist"] { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+.pane-head > [role="tablist"] { display: flex; flex-wrap: nowrap; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
 .pane-head > [role="tablist"]::-webkit-scrollbar { display: none; }
 .pane-head button[role="tab"] { flex: none; }
 .pane-body .git-path { background: transparent; border: 0; border-radius: 0; padding: 2px 0; box-shadow: none; }

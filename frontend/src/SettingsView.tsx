@@ -943,10 +943,22 @@ function UsagePage() {
           try {
             const full: any = (await api.getSession(s.id)).session;
             const u = full.total_usage ?? { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-            const tt = Number(u.total_tokens ?? 0);
-            prompt += Number(u.prompt_tokens ?? 0); completion += Number(u.completion_tokens ?? 0); total += tt;
             const msgs: any[] = full.messages ?? [];
             messages += msgs.length;
+            // Fall back to per-message usage when the session aggregate is unset.
+            let mPrompt = 0, mCompletion = 0, mTotal = 0;
+            for (const m of msgs) {
+              const mu = m.usage;
+              if (mu) {
+                mPrompt += Number(mu.prompt_tokens ?? 0);
+                mCompletion += Number(mu.completion_tokens ?? 0);
+                mTotal += Number(mu.total_tokens ?? (Number(mu.prompt_tokens ?? 0) + Number(mu.completion_tokens ?? 0)));
+              }
+            }
+            const tt = Math.max(Number(u.total_tokens ?? 0), mTotal);
+            prompt += Math.max(Number(u.prompt_tokens ?? 0), mPrompt);
+            completion += Math.max(Number(u.completion_tokens ?? 0), mCompletion);
+            total += tt;
             const stamps = msgs.map((m) => Number(m.created_at ?? 0)).filter((x) => x > 0);
             if (stamps.length > 1) longestMs = Math.max(longestMs, Math.max(...stamps) - Math.min(...stamps));
             const model = String(full.model ?? "unknown");

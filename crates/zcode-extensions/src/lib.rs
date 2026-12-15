@@ -475,9 +475,20 @@ pub fn read_skill(ext: &Extensions, name: &str) -> std::result::Result<String, S
 
 #[cfg(test)]
 mod tests {
+    fn uniq_suffix() -> String {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    }
+
     use super::*;
     fn fixture() -> (PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("zcode-ext-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("zcode-ext-test-{}", uniq_suffix()));
         let ws = base.join("ws");
         let user = base.join("user");
         let plugin_dir = ws.join(".zcode/plugins/demo");
@@ -523,7 +534,7 @@ mod tests {
 
     #[test]
     fn unpermissioned_plugin_tools_are_dropped() {
-        let base = std::env::temp_dir().join(format!("zcode-ext-noperm-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("zcode-ext-noperm-{}", uniq_suffix()));
         let ws = base.join("ws");
         let pdir = ws.join(".zcode/plugins/risky");
         std::fs::create_dir_all(&pdir).unwrap();
@@ -547,7 +558,7 @@ mod tests {
     }
     #[test]
     fn permissioned_plugin_tools_are_parsed() {
-        let base = std::env::temp_dir().join(format!("zcode-ext-perm-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("zcode-ext-perm-{}", uniq_suffix()));
         let ws = base.join("ws");
         let pdir = ws.join(".zcode/plugins/safe");
         std::fs::create_dir_all(&pdir).unwrap();
@@ -583,8 +594,7 @@ mod tests {
             "net capability required"
         );
         // unknown capability in a manifest is dropped with a diagnostic
-        let base =
-            std::env::temp_dir().join(format!("zcode-ext-unknowncap-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("zcode-ext-unknowncap-{}", uniq_suffix()));
         let ws = base.join("ws");
         let pdir = ws.join(".zcode/plugins/u");
         std::fs::create_dir_all(&pdir).unwrap();
@@ -602,7 +612,7 @@ mod tests {
     }
     #[test]
     fn plugin_hooks_parsed_and_gated() {
-        let base = std::env::temp_dir().join(format!("zcode-ext-hooks-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("zcode-ext-hooks-{}", uniq_suffix()));
         let ws = base.join("ws");
         let pdir = ws.join(".zcode").join("plugins").join("hooked");
         std::fs::create_dir_all(&pdir).unwrap();

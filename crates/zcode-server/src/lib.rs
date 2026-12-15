@@ -2596,10 +2596,21 @@ pub async fn serve(
 
 #[cfg(test)]
 mod tests {
+    fn uniq_suffix() -> String {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    }
+
     use super::*;
     #[tokio::test]
     async fn health_and_mock_chat() {
-        let dir = std::env::temp_dir().join(format!("zcode-server-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-server-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut cfg = AppConfig::new(dir.clone());
         cfg.data_dir = dir.join(".data");
@@ -2706,7 +2717,7 @@ mod tests {
         tag: &str,
         token: Option<&str>,
     ) -> (String, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("zcode-server-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-server-{tag}-{}", uniq_suffix()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut cfg = AppConfig::new(dir.clone());
@@ -2858,7 +2869,7 @@ mod tests {
 
     #[tokio::test]
     async fn file_watcher_emits_events() {
-        let dir = std::env::temp_dir().join(format!("zcode-watch-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-watch-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, mut rx) = broadcast::channel::<String>(64);
         let _watcher = spawn_file_watcher(dir.clone(), tx);

@@ -937,6 +937,17 @@ pub fn load_configs_from_dirs(dirs: &[std::path::PathBuf]) -> Vec<McpServerConfi
 
 #[cfg(test)]
 mod tests {
+    fn uniq_suffix() -> String {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    }
+
     use super::*;
     #[test]
     fn config_validation() {
@@ -959,7 +970,7 @@ mod tests {
     }
     #[test]
     fn loads_original_style_configs() {
-        let dir = std::env::temp_dir().join(format!("zcode-mcp-cfg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-mcp-cfg-{}", uniq_suffix()));
         let agents = dir.join(".agents");
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(
@@ -975,7 +986,7 @@ mod tests {
     }
     #[tokio::test]
     async fn stdio_handshake_list_and_call() {
-        let script = std::env::temp_dir().join(format!("zcode-fake-mcp-{}.py", std::process::id()));
+        let script = std::env::temp_dir().join(format!("zcode-fake-mcp-{}.py", uniq_suffix()));
         std::fs::write(&script, FAKE_MCP_PY).unwrap();
         let python = if cfg!(windows) { "python" } else { "python3" };
         let cfg = McpServerConfig {
@@ -1010,8 +1021,7 @@ mod tests {
     }
     #[tokio::test]
     async fn manager_discover_call_disconnect() {
-        let script =
-            std::env::temp_dir().join(format!("zcode-fake-mcp-mgr-{}.py", std::process::id()));
+        let script = std::env::temp_dir().join(format!("zcode-fake-mcp-mgr-{}.py", uniq_suffix()));
         std::fs::write(&script, FAKE_MCP_PY).unwrap();
         let python = if cfg!(windows) { "python" } else { "python3" };
         let mgr = McpManager::new(10);

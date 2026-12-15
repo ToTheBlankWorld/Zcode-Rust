@@ -258,10 +258,21 @@ impl Drop for TerminalManager {
 
 #[cfg(test)]
 mod tests {
+    fn uniq_suffix() -> String {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    }
+
     use super::*;
     #[tokio::test]
     async fn interactive_echo_round_trip() {
-        let dir = std::env::temp_dir().join(format!("zcode-pty-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-pty-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = TerminalManager::new(dir.clone());
         let info = mgr.create(Some(&dir), 80, 24).unwrap();
@@ -308,7 +319,7 @@ mod tests {
     }
     #[tokio::test]
     async fn resize_and_cleanup() {
-        let dir = std::env::temp_dir().join(format!("zcode-pty-resize-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-pty-resize-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = TerminalManager::new(dir.clone());
         let info = mgr.create(Some(&dir), 80, 24).unwrap();
@@ -323,7 +334,7 @@ mod tests {
     }
     #[test]
     fn cwd_escape_rejected() {
-        let dir = std::env::temp_dir().join(format!("zcode-pty-confine-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-pty-confine-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = TerminalManager::new(dir.clone());
         assert!(mgr.create(Some(dir.parent().unwrap()), 80, 24).is_err());

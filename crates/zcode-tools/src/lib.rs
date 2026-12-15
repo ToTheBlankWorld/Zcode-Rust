@@ -571,7 +571,7 @@ simple_tool!(
             tokio::fs::create_dir_all(parent).await?;
         }
         // atomic write via temp file in same dir
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        let tmp = path.with_extension(format!("tmp{}", uniq_suffix()));
         tokio::fs::write(&tmp, &content).await?;
         tokio::fs::rename(&tmp, &path)
             .await
@@ -607,7 +607,7 @@ simple_tool!(
             )));
         }
         let updated = content.replacen(&old, &new, 1);
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        let tmp = path.with_extension(format!("tmp{}", uniq_suffix()));
         tokio::fs::write(&tmp, &updated).await?;
         tokio::fs::rename(&tmp, &path).await?;
         Ok(json!({"path": path.display().to_string(), "replacements": 1}))
@@ -765,7 +765,7 @@ simple_tool!(GitTool, "git", "Git operations selected by 'op': status, log, diff
                 ctx.require_write_args("git_checkpoint", &args).await?;
                 let git_dir_s = git_ok(&ws, &["rev-parse".into(), "--git-dir".into()], None).await?;
                 let git_dir = { let p = Path::new(&git_dir_s); plain_path(&if p.is_absolute() { p.to_path_buf() } else { ws.join(p) }) };
-                let id = format!("{}-{}", zcode_core::now_ms(), std::process::id());
+                let id = format!("{}-{}", zcode_core::now_ms(), uniq_suffix());
                 let index_file = git_dir.join(format!("zcode-rust-index-{id}"));
                 let result = async {
                     git_ok(&ws, &["add".into(), "-A".into()], Some(&index_file)).await?;
@@ -1565,12 +1565,24 @@ pub fn default_registry() -> ToolRegistry {
     r
 }
 
+pub(crate) fn uniq_suffix() -> String {
+    format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    )
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
     #[tokio::test]
     async fn write_and_read_confined() {
-        let dir = std::env::temp_dir().join(format!("zcode-tools-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-tools-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut ctx = ToolContext::new(dir.clone());
         ctx.permission_mode = PermissionMode::WorkspaceWrite;
@@ -1604,7 +1616,7 @@ mod tests {
     }
     #[tokio::test]
     async fn edit_requires_unique() {
-        let dir = std::env::temp_dir().join(format!("zcode-edit-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-edit-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "one one").unwrap();
         let mut ctx = ToolContext::new(dir.clone());
@@ -1634,7 +1646,7 @@ mod tests {
                 self.decision
             }
         }
-        let dir = std::env::temp_dir().join(format!("zcode-approval-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-approval-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let reg = default_registry();
         // AllowOnce -> write succeeds
@@ -1725,7 +1737,7 @@ mod tests {
     }
     #[tokio::test]
     async fn git_checkpoint_and_restore() {
-        let dir = std::env::temp_dir().join(format!("zcode-git-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-git-test-{}", uniq_suffix()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| {
@@ -1808,7 +1820,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_tool_executes_restricted_subprocess() {
-        let dir = std::env::temp_dir().join(format!("zcode-plugin-tool-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-plugin-tool-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("tool.py");
         std::fs::write(&script, "import sys,json\nargs=json.load(sys.stdin)\nprint(json.dumps({'echo': args.get('text','')}))\n").unwrap();
@@ -1839,7 +1851,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_tool_timeout_kills() {
-        let dir = std::env::temp_dir().join(format!("zcode-plugin-timeout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-plugin-timeout-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("slow.py");
         std::fs::write(
@@ -1890,7 +1902,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         let reg = default_registry();
-        let dir = std::env::temp_dir().join(format!("zcode-browser-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-browser-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut ctx = ToolContext::new(dir.clone());
         ctx.permission_mode = PermissionMode::WorkspaceWrite;
@@ -1956,7 +1968,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         let reg = default_registry();
-        let dir = std::env::temp_dir().join(format!("zcode-browser-redir-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-browser-redir-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut ctx = ToolContext::new(dir.clone());
         ctx.permission_mode = PermissionMode::WorkspaceWrite;
@@ -1986,7 +1998,7 @@ mod tests {
     }
     #[tokio::test]
     async fn computer_use_validates_and_gates_input() {
-        let dir = std::env::temp_dir().join(format!("zcode-cu-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-cu-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = ToolContext::new(dir.clone());
         let reg = default_registry();

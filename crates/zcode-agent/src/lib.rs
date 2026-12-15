@@ -770,12 +770,23 @@ impl AgentRuntime {
 
 #[cfg(test)]
 mod tests {
+    fn uniq_suffix() -> String {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    }
+
     use super::*;
     use zcode_core::ToolCall;
     use zcode_provider::{MockProvider, ScriptedResponse};
     #[tokio::test]
     async fn tool_loop_writes_file_then_final() {
-        let dir = std::env::temp_dir().join(format!("zcode-agent-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-agent-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut cfg = AppConfig::new(dir.clone());
         cfg.permission_mode = zcode_core::PermissionMode::WorkspaceWrite;
@@ -816,7 +827,7 @@ mod tests {
     }
     #[tokio::test]
     async fn denied_tool_becomes_tool_result_not_crash() {
-        let dir = std::env::temp_dir().join(format!("zcode-agent-deny-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-agent-deny-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut cfg = AppConfig::new(dir.clone()); // Ask mode
         let provider = std::sync::Arc::new(MockProvider::with_script(vec![
@@ -840,7 +851,7 @@ mod tests {
     #[tokio::test]
     async fn approval_event_allows_write_in_ask_mode() {
         use zcode_tools::{ApprovalDecision, ApprovalManager};
-        let dir = std::env::temp_dir().join(format!("zcode-agent-approve-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-agent-approve-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = AppConfig::new(dir.clone()); // Ask mode
         let provider = std::sync::Arc::new(MockProvider::with_script(vec![
@@ -945,7 +956,7 @@ mod tests {
                 r
             }
         }
-        let dir = std::env::temp_dir().join(format!("zcode-subagent-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-subagent-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = AppConfig::new(dir.clone());
         let active = std::sync::Arc::new(AtomicUsize::new(0));
@@ -987,7 +998,7 @@ mod tests {
     #[tokio::test]
     async fn subagent_read_only_denies_writes() {
         use zcode_provider::{MockProvider, ScriptedResponse};
-        let dir = std::env::temp_dir().join(format!("zcode-subagent-ro-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-subagent-ro-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = AppConfig::new(dir.clone());
         let provider = std::sync::Arc::new(MockProvider::with_script(vec![
@@ -1036,7 +1047,7 @@ mod tests {
                 })
             }
         }
-        let dir = std::env::temp_dir().join(format!("zcode-cancel-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-cancel-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = AppConfig::new(dir.clone());
         let rt = Arc::new(AgentRuntime::new(cfg, Arc::new(SlowProvider), None));
@@ -1067,7 +1078,7 @@ mod tests {
     #[tokio::test]
     async fn plan_mode_blocks_mutations_and_prompts_plan() {
         use zcode_provider::{MockProvider, ScriptedResponse};
-        let dir = std::env::temp_dir().join(format!("zcode-plan-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-plan-test-{}", uniq_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = AppConfig::new(dir.clone());
         let provider = std::sync::Arc::new(MockProvider::with_script(vec![
@@ -1102,7 +1113,7 @@ mod tests {
 
     #[test]
     fn agents_md_and_rules_loaded_into_prompt() {
-        let dir = std::env::temp_dir().join(format!("zcode-agentsmd-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-agentsmd-test-{}", uniq_suffix()));
         let ws = dir.join("ws");
         let rules = ws.join(".zcode").join("rules");
         std::fs::create_dir_all(&rules).unwrap();
@@ -1137,7 +1148,7 @@ mod tests {
     }
     #[tokio::test]
     async fn plugin_hook_vetoes_tool_call() {
-        let dir = std::env::temp_dir().join(format!("zcode-agent-hooks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zcode-agent-hooks-{}", uniq_suffix()));
         let pdir = dir.join(".zcode").join("plugins").join("guard");
         std::fs::create_dir_all(&pdir).unwrap();
         std::fs::write(

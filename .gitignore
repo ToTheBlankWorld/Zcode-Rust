@@ -17,3 +17,4 @@ __pycache__/
 .perf-data/
 .cred-transfer-data/
 .upgrade-data/
+.zcode/screenshots/

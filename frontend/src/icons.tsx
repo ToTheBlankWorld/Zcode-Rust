@@ -54,6 +54,7 @@ export {
   Timer as IconTimer,
   MousePointer2 as IconCursor,
   Share2 as IconShareAlt,
+  ArrowLeftRight as IconMigrate,
   Mic as IconMic,
   Shield as IconShield,
   ThumbsUp as IconThumbsUp,

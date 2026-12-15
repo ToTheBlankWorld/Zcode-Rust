@@ -6,8 +6,8 @@ import WindowControls, { headerDragStart, headerDragDoubleClick } from "./Window
 import {
   IconArchive, IconBack, IconBot, IconBrain, IconChart, IconCursor, IconDatabase,
   IconDevice, IconFolder, IconFolderOpen, IconGit, IconGlobe, IconKeyboard, IconListChecks,
-  IconMonitor, IconMoon, IconChevronRight, IconMore, IconPencil, IconPlus, IconRefresh, IconSearch, IconSliders, IconSparkle,
-  IconSun, IconTerminal, IconTrash, IconUser, IconWrench, IconAnchor, IconBox, IconBlocks, IconHelp,
+  IconMonitor, IconMoon, IconChevronRight, IconChevronDown, IconMore, IconPencil, IconPlus, IconRefresh, IconSearch, IconSliders, IconSparkle,
+  IconSun, IconTerminal, IconTrash, IconUser, IconWrench, IconAnchor, IconBox, IconBlocks, IconHelp, IconMigrate,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
@@ -48,7 +48,7 @@ const NAV: { section: string; items: { id: SettingsPage; label: string; icon: Re
   {
     section: "Data and statistics",
     items: [
-      { id: "sync", label: "Data sync", icon: <IconRefresh />, blurb: "" },
+      { id: "sync", label: "Data sync", icon: <IconRefresh />, blurb: "Sync local configuration to remote devices." },
       { id: "usage", label: "Usage stats", icon: <IconChart />, blurb: "" },
       { id: "projects", label: "Project Management", icon: <IconFolderOpen />, blurb: "" },
       { id: "worktrees", label: "Worktrees", icon: <IconGit />, blurb: "" },
@@ -159,11 +159,11 @@ export default function SettingsView(props: Props) {
           {page === "behavior" && <BehaviorPage {...props} />}
           {page === "memory" && <MemoryPage {...props} />}
           {page === "subagents" && <SubagentsPage {...props} />}
-          {page === "plugins" && <div className="settings-card"><ExtensionsPanel section="plugins" /></div>}
-          {page === "mcp" && <div className="settings-card"><McpPanel /></div>}
-          {page === "skills" && <div className="settings-card"><ExtensionsPanel section="skills" /></div>}
+          {page === "plugins" && <PluginsSettingsPage goPage={setPage} {...props} />}
+          {page === "mcp" && <McpSettingsPage goPage={setPage} {...props} />}
+          {page === "skills" && <SkillsSettingsPage goPage={setPage} {...props} />}
           {page === "commands" && <CommandsPage />}
-          {page === "hooks" && <HooksPage />}
+          {page === "hooks" && <HooksSettingsPage goPage={setPage} {...props} />}
           {page === "sync" && <SyncPage {...props} />}
           {page === "usage" && <UsagePage />}
           {page === "projects" && <ProjectsPage {...props} />}
@@ -1323,66 +1323,365 @@ function CommandsPage(props: Props) {
   );
 }
 
-function HooksPage(props: Props) {
+function HooksSettingsPage(props: PageProps) {
+  const [settings, save] = useSettings();
   const [ext, setExt] = useState<any>(null);
+  const [q, setQ] = useState("");
   const [out, setOut] = useState("");
   const [busyKey, setBusyKey] = useState("");
-  useEffect(() => { void (async () => { try { setExt((await req("/api/extensions")).extensions); } catch { /* offline */ } })(); }, []);
-  const rows: { plugin: string; event: string; command: string[] }[] = [];
+  const [showForm, setShowForm] = useState(false);
+  const [event, setEvent] = useState("on_tool_call");
+  const [commandText, setCommandText] = useState("");
+  const load = useCallback(async () => {
+    try { setExt((await req("/api/extensions")).extensions); } catch { /* offline */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const userHooks: any[] = Array.isArray(settings.user_hooks) ? settings.user_hooks : [];
+  const pluginHooks: { plugin: string; event: string; command: string[] }[] = [];
   for (const p of ext?.plugins ?? []) {
-    for (const h of p.hooks ?? []) rows.push({ plugin: p.name, event: String(h.event ?? ""), command: (h.command ?? []).map(String) });
+    for (const h of p.hooks ?? []) pluginHooks.push({ plugin: p.name, event: String(h.event ?? ""), command: (h.command ?? []).map(String) });
   }
-  async function runHook(plugin: string, event: string) {
-    const key = `${plugin}:${event}`;
+  const total = userHooks.length + pluginHooks.length;
+  const matches = (s: string) => !q || s.toLowerCase().includes(q.toLowerCase());
+  async function runHook(plugin: string, ev: string) {
+    const key = `${plugin}:${ev}`;
     setBusyKey(key); setOut("");
     try {
       const r = await req("/api/extensions/hooks/run", {
         method: "POST",
-        body: JSON.stringify({ event, plugin, input: { manual: true, source: "settings" } }),
+        body: JSON.stringify({ event: ev, plugin, input: { manual: true, source: "settings" } }),
       });
       setOut(JSON.stringify(r.results ?? r, null, 2));
     } catch (e: any) { setOut(String(e?.message ?? e)); }
     setBusyKey("");
-    void props;
+  }
+  async function addHook() {
+    const command = commandText.trim().split(/\s+/).filter(Boolean);
+    if (!command.length) return;
+    const next = [...userHooks, { event, command }];
+    await save({ user_hooks: next });
+    setCommandText("");
+    setShowForm(false);
+    props.pushToast("Hook saved (runs in agent turns)");
+  }
+  async function deleteUserHook(i: number) {
+    await save({ user_hooks: userHooks.filter((_, j) => j !== i) });
   }
   return (
-    <PageCard>
-      <p className="muted">Plugins declare lifecycle hooks in <span className="mono">plugin.json</span> as <span className="mono">{"hooks: [{event: 'on_tool_call', command: ['python', 'hook.py']}]"}</span> (requires the <span className="mono">exec</span> capability; argv-only, no shell). <span className="mono">on_turn_start</span> fires at the start of every agent turn; <span className="mono">on_tool_call</span> fires before each tool execution and a non-zero exit <strong>vetoes</strong> the call. Hook input arrives as JSON in <span className="mono">ZCODE_HOOK_INPUT</span>.</p>
-      {rows.length === 0 && <p className="muted">No hooks declared by enabled plugins in this workspace. Add a plugin under <span className="mono">.zcode/plugins/&lt;id&gt;/plugin.json</span> with <span className="mono">exec</span> permission and a <span className="mono">hooks</span> array.</p>}
-      {rows.map((r) => (
-        <div key={`${r.plugin}-${r.event}-${r.command.join(" ")}`} className="settings-row">
-          <span><strong>{r.plugin}</strong> <Badge tone="ok">{r.event}</Badge> <span className="mono muted">{r.command.join(" ")}</span></span>
-          <Button size="sm" variant="outline" disabled={busyKey === `${r.plugin}:${r.event}`} onClick={() => void runHook(r.plugin, r.event)}>
-            {busyKey === `${r.plugin}:${r.event}` ? "Running…" : "Run now"}
-          </Button>
+    <>
+      <div className="ext-head">
+        <span className="scope-pill"><IconMonitor /> This computer · User</span>
+        <span className="commands-count">Hooks <strong>{total}</strong></span>
+        <span className="spacer" />
+        <label className="settings-search ext-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search hooks…" aria-label="Search hooks" /></label>
+      </div>
+      <h2 className="settings-section-title">Installed <span className="muted">{total}</span></h2>
+      <div className="ext-actions-row">
+        <span className="spacer" />
+        <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh hooks" onClick={() => void load()}><IconRefresh /></Button>
+        <Button size="sm" className="provider-add-btn" onClick={() => setShowForm((v) => !v)}><IconPlus /> New</Button>
+      </div>
+      {showForm && (
+        <PageCard>
+          <p className="muted">User hooks run alongside plugin hooks. <span className="mono">on_tool_call</span> hooks fire before each tool execution (non-zero exit vetoes the call); <span className="mono">on_turn_start</span> fires at the start of every turn. Input arrives as JSON in <span className="mono">ZCODE_HOOK_INPUT</span>.</p>
+          <Field label="Event">
+            <select className="settings-input" value={event} onChange={(e) => setEvent(e.target.value)}>
+              <option value="on_tool_call">on_tool_call</option>
+              <option value="on_turn_start">on_turn_start</option>
+            </select>
+          </Field>
+          <Field label="Command (argv, space separated — no shell)">
+            <input className="settings-input" value={commandText} onChange={(e) => setCommandText(e.target.value)} placeholder="python hook.py" />
+          </Field>
+          <div className="settings-actions"><Button disabled={!commandText.trim()} onClick={() => void addHook()}>Add hook</Button></div>
+        </PageCard>
+      )}
+      {total === 0 ? (
+        <div className="settings-empty-box">
+          <strong>No hooks installed</strong>
+          <p className="muted">Create a hook to run commands during task lifecycle events.</p>
+          <Button size="sm" className="provider-add-btn" onClick={() => setShowForm(true)}><IconPlus /> New hook</Button>
         </div>
-      ))}
+      ) : (
+        <PageCard>
+          {userHooks.map((h: any, i: number) => matches(`settings ${h.event} ${(h.command ?? []).join(" ")}`) && (
+            <div key={`u-${i}`} className="settings-row">
+              <span><strong>settings</strong> <Badge tone="ok">{h.event}</Badge> <span className="mono muted">{(h.command ?? []).join(" ")}</span></span>
+              <span className="cu-inline">
+                <Button size="sm" variant="outline" disabled={busyKey === `settings:${h.event}`} onClick={() => void runHook("settings", h.event)}>{busyKey === `settings:${h.event}` ? "Running…" : "Run now"}</Button>
+                <Button size="sm" variant="ghost" onClick={() => void deleteUserHook(i)}><IconTrash /></Button>
+              </span>
+            </div>
+          ))}
+          {pluginHooks.filter((h) => matches(`${h.plugin} ${h.event} ${h.command.join(" ")}`)).map((h) => (
+            <div key={`${h.plugin}-${h.event}-${h.command.join(" ")}`} className="settings-row">
+              <span><strong>{h.plugin}</strong> <Badge tone="ok">{h.event}</Badge> <span className="mono muted">{h.command.join(" ")}</span></span>
+              <Button size="sm" variant="outline" disabled={busyKey === `${h.plugin}:${h.event}`} onClick={() => void runHook(h.plugin, h.event)}>{busyKey === `${h.plugin}:${h.event}` ? "Running…" : "Run now"}</Button>
+            </div>
+          ))}
+        </PageCard>
+      )}
       {(ext?.diagnostics ?? []).map((d: string, i: number) => <p key={i} className="muted">⚠ {d}</p>)}
       {out && <pre className="tool-out settings-out">{out}</pre>}
-    </PageCard>
+      {void props}
+    </>
+  );
+}
+
+type PageProps = Props & { goPage: (p: SettingsPage) => void };
+
+function useExtCounts(): { plugins: number; mcp: number | null; skills: number | null } {
+  const [counts, setCounts] = useState<{ plugins: number; mcp: number | null; skills: number | null }>({ plugins: 0, mcp: null, skills: null });
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await req("/api/extensions");
+        setCounts((c) => ({ ...c, plugins: (r.extensions?.plugins ?? []).length, skills: (r.extensions?.skills ?? []).length }));
+      } catch { /* offline */ }
+      try {
+        const r = await req("/api/mcp/servers");
+        setCounts((c) => ({ ...c, mcp: (r.servers ?? []).length }));
+      } catch { /* offline */ }
+    })();
+  }, []);
+  return counts;
+}
+
+function ScopeTabs({ active, counts, goPage }: { active: "plugins" | "mcp" | "skills" | "hooks" | "commands"; counts: { plugins: number; mcp: number | null; skills: number | null }; goPage: (p: SettingsPage) => void }) {
+  const tab = (id: "plugins" | "mcp" | "skills", label: string, count: number | null) => (
+    <button type="button" key={id} className={`seg-tab ${active === id ? "active" : ""}`} onClick={() => goPage(id)} aria-pressed={active === id}>
+      {label} <span className="muted">{count ?? "—"}</span>
+    </button>
+  );
+  return (
+    <>
+      <span className="scope-pill"><IconMonitor /> This computer · User</span>
+      <span className="seg-tabs">
+        {tab("plugins", "Plugins", counts.plugins)}
+        {tab("mcp", "MCP", counts.mcp)}
+        {tab("skills", "Skills", counts.skills)}
+      </span>
+    </>
+  );
+}
+
+function PluginsSettingsPage(props: PageProps) {
+  const counts = useExtCounts();
+  const [q, setQ] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  return (
+    <>
+      <div className="ext-head">
+        <ScopeTabs active="plugins" counts={counts} goPage={props.goPage} />
+        <span className="spacer" />
+        <label className="settings-search ext-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search plugins…" aria-label="Search plugins" /></label>
+      </div>
+      <h2 className="settings-section-title">Installed <span className="muted">{counts.plugins}</span></h2>
+      <div className="ext-actions-row">
+        <span className="spacer" />
+        <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh plugins" onClick={() => setRefreshKey((k) => k + 1)}><IconRefresh /></Button>
+        <Button variant="outline" size="sm" onClick={() => document.getElementById("plugin-install-source")?.focus()}>Browse plugin marketplace</Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button size="sm" variant="primary" className="provider-add-btn">Add <IconChevronDown /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => document.getElementById("plugin-install-source")?.focus()}>Install from local folder…</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setRefreshKey((k) => k + 1)}>Reload extensions</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <ExtensionsPanel key={refreshKey} section="plugins" query={q} variant="settings" />
+    </>
+  );
+}
+
+function SkillsSettingsPage(props: PageProps) {
+  const counts = useExtCounts();
+  const [q, setQ] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [source, setSource] = useState("");
+  const [msg, setMsg] = useState("");
+  async function install() {
+    if (!source.trim()) return;
+    try {
+      const r = await req("/api/extensions/install-skill", { method: "POST", body: JSON.stringify({ source: source.trim() }) });
+      setMsg(`installed skill ${r.installed} -> ${r.path}`);
+      setSource("");
+      setRefreshKey((k) => k + 1);
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+  }
+  return (
+    <>
+      <div className="ext-head">
+        <ScopeTabs active="skills" counts={counts} goPage={props.goPage} />
+        <span className="spacer" />
+        <label className="settings-search ext-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills…" aria-label="Search skills" /></label>
+      </div>
+      <h2 className="settings-section-title">Installed <span className="muted">{counts.skills ?? "—"}</span></h2>
+      <div className="ext-actions-row">
+        <span className="spacer" />
+        <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh skills" onClick={() => setRefreshKey((k) => k + 1)}><IconRefresh /></Button>
+      </div>
+      <ExtensionsPanel key={refreshKey} section="skills" query={q} variant="settings" />
+      <PageCard>
+        <Field label="Install a skill from a local folder (must contain SKILL.md)">
+          <span className="cu-inline">
+            <input id="skill-install-source" className="settings-input" value={source} onChange={(e) => setSource(e.target.value)} placeholder="C:\path\to\skill or ./my-skill" />
+            <Button size="sm" disabled={!source.trim()} onClick={() => void install()}>Install skill</Button>
+          </span>
+        </Field>
+        {msg && <p className="muted wrap-any">{msg}</p>}
+      </PageCard>
+      {void props}
+    </>
+  );
+}
+
+function McpSettingsPage(props: PageProps) {
+  const counts = useExtCounts();
+  const [q, setQ] = useState("");
+  const [servers, setServers] = useState<any[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState("");
+  const [command, setCommand] = useState("");
+  const [argsText, setArgsText] = useState("");
+  const [url, setUrl] = useState("");
+  const [msg, setMsg] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const load = useCallback(async () => {
+    try { setServers((await req("/api/mcp/servers")).servers ?? []); } catch { /* offline */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function add() {
+    try {
+      const body: any = url.trim()
+        ? { name, transport: "http", url: url.trim(), enabled: true }
+        : { name, command, args: argsText.split(/\s+/).filter(Boolean), env: {}, enabled: true };
+      await req("/api/mcp/servers", { method: "POST", body: JSON.stringify(body) });
+      setName(""); setCommand(""); setArgsText(""); setUrl(""); setShowForm(false);
+      setMsg("MCP server saved");
+      await load();
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+  }
+  async function toggle(s: any) {
+    await req(`/api/mcp/servers/${encodeURIComponent(s.name)}/enabled`, { method: "POST", body: JSON.stringify({ enabled: !s.enabled }) }).catch(() => {});
+    await load();
+  }
+  async function remove(s: any) {
+    await req(`/api/mcp/servers/${encodeURIComponent(s.name)}`, { method: "DELETE" }).catch(() => {});
+    await load();
+  }
+  async function discover() {
+    try {
+      const r = await req("/api/mcp/discover");
+      setMsg(`discovered ${r.tools?.length ?? 0} tools` + (r.diagnostics?.length ? ` · ${r.diagnostics.join("; ")}` : ""));
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+  }
+  async function importFile(file: File) {
+    try {
+      const parsed = JSON.parse(await file.text());
+      const entries: [string, any][] = Array.isArray(parsed)
+        ? parsed.map((c: any) => [String(c.name ?? "server"), c])
+        : Object.entries(parsed.mcpServers ?? parsed ?? {});
+      let ok = 0;
+      for (const [n, cfg] of entries) {
+        try {
+          await req("/api/mcp/servers", {
+            method: "POST",
+            body: JSON.stringify({
+              name: n,
+              command: String(cfg.command ?? ""),
+              transport: cfg.url ? "http" : "stdio",
+              url: cfg.url ?? undefined,
+              headers: cfg.headers ?? {},
+              args: Array.isArray(cfg.args) ? cfg.args : [],
+              env: cfg.env ?? {},
+              enabled: cfg.enabled !== false,
+            }),
+          });
+          ok += 1;
+        } catch { /* skip bad entries */ }
+      }
+      setMsg(`Imported ${ok} MCP server(s)`);
+      await load();
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+  }
+  const filtered = servers.filter((s) => !q || String(s.name).toLowerCase().includes(q.toLowerCase()));
+  return (
+    <>
+      <div className="ext-head">
+        <ScopeTabs active="mcp" counts={counts} goPage={props.goPage} />
+        <span className="spacer" />
+        <label className="settings-search ext-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search MCP servers…" aria-label="Search MCP servers" /></label>
+      </div>
+      <h2 className="settings-section-title">Installed <span className="muted">{filtered.length}</span></h2>
+      <div className="ext-actions-row">
+        <span className="spacer" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><button type="button" className="icon-btn" aria-label="More actions"><IconMore /></button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void discover()}>Discover tools</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void load()}>Refresh</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh MCP servers" onClick={() => void load()}><IconRefresh /></Button>
+        <Button size="sm" className="provider-add-btn" onClick={() => setShowForm((v) => !v)}><IconPlus /> New</Button>
+      </div>
+      {showForm && (
+        <PageCard>
+          <Field label="Name"><input className="settings-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="filesystem" /></Field>
+          <Field label="Command (stdio)"><input className="settings-input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" /></Field>
+          <Field label="Args (space separated)"><input className="settings-input" value={argsText} onChange={(e) => setArgsText(e.target.value)} placeholder="-y @modelcontextprotocol/server-filesystem ." /></Field>
+          <Field label="Or HTTP URL (Streamable HTTP)"><input className="settings-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/mcp" /></Field>
+          <div className="settings-actions"><Button disabled={!name.trim() || (!command.trim() && !url.trim())} onClick={() => void add()}>Add server</Button></div>
+        </PageCard>
+      )}
+      {filtered.length === 0 ? (
+        <div className="settings-empty-box">
+          <strong>No MCP servers installed</strong>
+          <p className="muted">Add a server manually or import an existing configuration.</p>
+          <span className="cu-inline">
+            <Button size="sm" className="provider-add-btn" onClick={() => setShowForm(true)}><IconPlus /> New MCP server</Button>
+            <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()}>Import</Button>
+          </span>
+          <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
+        </div>
+      ) : (
+        filtered.map((s) => (
+          <div key={s.name} className="mcp-row-card">
+            <span className="mcp-row-icon"><IconWrench />{s.connected ? <span className="mcp-dot on" /> : <span className={`mcp-dot ${s.enabled ? "err" : ""}`} />}</span>
+            <span className="mcp-row-text">
+              <strong>{s.name}</strong>
+              <small>{s.connected ? "Connected and available." : s.enabled ? `${s.transport === "http" ? s.url ?? "http" : s.command ?? ""} — not connected yet (tools discover on first agent turn).` : "Disabled."}</small>
+            </span>
+            <span className="cu-inline">
+              <Button size="sm" variant="outline" onClick={() => void toggle(s)}>{s.enabled ? "disable" : "enable"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => void remove(s)}><IconTrash /></Button>
+            </span>
+          </div>
+        ))
+      )}
+      {msg && <p className="muted">{msg}</p>}
+      {void props}
+    </>
   );
 }
 
 function SyncPage(props: Props) {
   const [dataDir, setDataDir] = useState("");
+  const [hosts, setHosts] = useState<any[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const loadHosts = useCallback(async () => {
+    try { setHosts((await req("/api/remote/hosts")).hosts ?? []); } catch { /* offline */ }
+  }, []);
   useEffect(() => {
+    void loadHosts();
     void (async () => {
       try {
         const cfg = (await api.config()).config ?? {};
         setDataDir(String(cfg.data_dir ?? ""));
       } catch { /* ignore */ }
     })();
-  }, []);
-  const fileRef = useRef<HTMLInputElement>(null);
-  async function importFile(file: File) {
-    try {
-      const parsed = JSON.parse(await file.text());
-      const sessions = (parsed as any).sessions ?? parsed;
-      const r = await req("/api/sessions/import", { method: "POST", body: JSON.stringify({ sessions }) });
-      props.pushToast(`Imported ${r.imported} conversations${r.skipped ? ` (${r.skipped} skipped)` : ""}`);
-      props.onAfterDataChange?.();
-    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
-  }
+  }, [loadHosts]);
   async function exportAll() {
     try {
       const list = (await api.sessions()).sessions ?? [];
@@ -1398,21 +1697,60 @@ function SyncPage(props: Props) {
       props.pushToast(`Exported ${full.length} conversations`);
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
+  async function importFile(file: File) {
+    try {
+      const parsed = JSON.parse(await file.text());
+      const sessions = (parsed as any).sessions ?? parsed;
+      const r = await req("/api/sessions/import", { method: "POST", body: JSON.stringify({ sessions }) });
+      props.pushToast(`Imported ${r.imported} conversations${r.skipped ? ` (${r.skipped} skipped)` : ""}`);
+      props.onAfterDataChange?.();
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+  }
+  async function connectDevice() {
+    const name = window.prompt("Remote device name (host running Zcode-Rust)", "This PC");
+    if (!name?.trim()) return;
+    try {
+      await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: name.trim(), workspace: props.workspacePath }) });
+      props.pushToast("Remote device connected");
+      await loadHosts();
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+  }
   return (
-    <PageCard>
-      <div className="honest-card">
-        <IconDatabase />
-        <div>
-          <strong>Local-first storage</strong>
-          <p className="muted">Sessions, settings, profiles, and approvals live in a local SQLite database{dataDir ? <> at <span className="mono wrap-any">{cleanPath(dataDir)}</span></> : ""}. There is no cloud sync account in the Rust build; export below is the supported way to move or back up conversations.</p>
+    <>
+      <div className="ext-actions-row">
+        <span className="spacer" />
+        <Button variant="ghost" size="sm" onClick={() => void exportAll()}><IconMigrate /> Migrate data</Button>
+      </div>
+      {hosts.length === 0 ? (
+        <div className="settings-empty-box">
+          <IconDevice className="empty-box-icon" />
+          <strong>No connected devices</strong>
+          <p className="muted">Connect an SSH, WSL, or Docker device to push this device's configuration to its ~/.zcode directory.</p>
+          <Button size="sm" className="provider-add-btn" onClick={() => void connectDevice()}>Connect remote device</Button>
         </div>
-      </div>
-      <div className="settings-actions">
-        <Button onClick={() => void exportAll()}>Export all conversations (JSON)</Button>
-        <Button variant="outline" onClick={() => fileRef.current?.click()}>Import conversations…</Button>
-        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
-      </div>
-    </PageCard>
+      ) : (
+        <PageCard>
+          {hosts.map((h) => (
+            <div key={h.id} className="settings-row">
+              <span><strong>{h.name}</strong> <span className="muted mono">{cleanPath(h.workspace ?? "")}</span> · active {h.last_heartbeat ? relTime(h.last_heartbeat) : "never"}</span>
+            </div>
+          ))}
+        </PageCard>
+      )}
+      <PageCard>
+        <div className="honest-card">
+          <IconDatabase />
+          <div>
+            <strong>Local-first storage</strong>
+            <p className="muted">Sessions, settings, profiles, and approvals live in a local SQLite database{dataDir ? <> at <span className="mono wrap-any">{cleanPath(dataDir)}</span></> : ""}. There is no cloud sync account in the Rust build; export/import below is the supported way to move or back up conversations and to migrate data between machines.</p>
+          </div>
+        </div>
+        <div className="settings-actions">
+          <Button variant="outline" onClick={() => fileRef.current?.click()}>Import conversations…</Button>
+          <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
+        </div>
+      </PageCard>
+    </>
   );
 }
 

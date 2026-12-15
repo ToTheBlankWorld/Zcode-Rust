@@ -234,12 +234,18 @@ fn runtime(cfg: &AppConfig) -> AgentRuntime {
     let store = Store::open(&cfg.db_path()).ok();
     let keyring = zcode_provider::credentials::KeyringCredentialStore::default();
     let api_key = zcode_provider::credentials::resolve_api_key(cfg, Some(&keyring));
-    AgentRuntime::new(
+    let mut rt = AgentRuntime::new(
         cfg.clone(),
         build_provider(cfg.provider, &cfg.base_url, api_key, 120),
         store,
     )
-    .with_approver(std::sync::Arc::new(StdinApprover))
+    .with_approver(std::sync::Arc::new(StdinApprover));
+    rt.refresh_extensions(
+        &cfg.workspace.to_string_lossy(),
+        &cfg.data_dir,
+        &std::collections::HashSet::new(),
+    );
+    rt
 }
 async fn run_prompt(rt: &AgentRuntime, session: &mut Session, text: &str) -> anyhow::Result<()> {
     let (etx, mut erx) = mpsc::channel::<AgentEvent>(128);

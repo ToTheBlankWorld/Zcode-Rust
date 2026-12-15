@@ -105,7 +105,7 @@ impl AppState {
             .map(|v| zcode_extensions::disabled_set(&v))
             .unwrap_or_default();
         rt.refresh_extensions(
-            &self.config.workspace.to_string_lossy(),
+            &effective.workspace.to_string_lossy(),
             &self.config.data_dir,
             &disabled,
         );

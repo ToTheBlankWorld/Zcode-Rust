@@ -41,6 +41,55 @@ fn message_chars(m: &Message) -> usize {
             .sum::<usize>()
 }
 
+/// Load workspace instruction files: `AGENTS.md` at the root and every
+/// `.zcode/rules/*.md` file (sorted). Per-file cap 8 KiB, total 32 KiB.
+pub fn load_workspace_instructions(workspace: &str) -> String {
+    let root = std::path::Path::new(workspace);
+    let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let agents = root.join("AGENTS.md");
+    if agents.is_file() {
+        files.push(("AGENTS.md".to_string(), agents));
+    }
+    let rules_dir = root.join(".zcode").join("rules");
+    if let Ok(rd) = std::fs::read_dir(&rules_dir) {
+        let mut rule_files: Vec<std::path::PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().map(|x| x == "md").unwrap_or(false))
+            .collect();
+        rule_files.sort();
+        for f in rule_files {
+            let name = f
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            files.push((format!(".zcode/rules/{name}"), f));
+        }
+    }
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\nWorkspace instructions (follow these):");
+    let mut total = 0usize;
+    for (label, path) in files {
+        if total >= 32_768 {
+            out.push_str("\n[further instruction files omitted: size budget reached]");
+            break;
+        }
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let clipped: String = content.chars().take(8192).collect();
+        let was_truncated = clipped.len() < content.len();
+        total += clipped.len();
+        out.push_str(&format!(
+            "\n## {label}\n{clipped}{}",
+            if was_truncated { "\n[truncated]" } else { "" }
+        ));
+    }
+    out
+}
+
 /// Compact an over-budget transcript in place: keep the first two messages
 /// and a recent tail (never starting with an orphaned tool result), replace
 /// the middle with a compaction note. Returns omitted count (0 = unchanged).
@@ -180,6 +229,7 @@ impl AgentRuntime {
     ) {
         let ext = zcode_extensions::discover(std::path::Path::new(workspace), user_root, disabled);
         self.extension_context = ext.prompt_context();
+        self.workspace_instructions = load_workspace_instructions(workspace);
         // Register permissioned plugin subprocess tools (unpermissioned
         // tools were already dropped with a diagnostic by discovery).
         for plugin in ext.plugins.iter().filter(|pl| pl.enabled) {
@@ -904,6 +954,42 @@ mod tests {
             .messages
             .iter()
             .any(|m| m.role == zcode_core::Role::Tool && m.content.contains("unknown tool")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agents_md_and_rules_loaded_into_prompt() {
+        let dir = std::env::temp_dir().join(format!("zcode-agentsmd-test-{}", std::process::id()));
+        let ws = dir.join("ws");
+        let rules = ws.join(".zcode").join("rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(
+            ws.join("AGENTS.md"),
+            "Always run cargo test before committing.",
+        )
+        .unwrap();
+        std::fs::write(
+            rules.join("style.md"),
+            "Use rustfmt; no unwrap in library code.",
+        )
+        .unwrap();
+        let cfg = AppConfig::new(ws.clone());
+        let mut rt = AgentRuntime::new(cfg, std::sync::Arc::new(MockProvider::new()), None);
+        rt.refresh_extensions(
+            &ws.to_string_lossy(),
+            &dir.join("user"),
+            &std::collections::HashSet::new(),
+        );
+        let prompt = rt.system_prompt(&ws.to_string_lossy());
+        assert!(
+            prompt.contains("Always run cargo test"),
+            "AGENTS.md missing from prompt"
+        );
+        assert!(
+            prompt.contains("Use rustfmt"),
+            ".zcode/rules missing from prompt"
+        );
+        assert!(prompt.contains("AGENTS.md") && prompt.contains(".zcode/rules/style.md"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

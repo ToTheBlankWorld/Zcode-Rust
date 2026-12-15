@@ -1321,8 +1321,8 @@ fn key_token(name: &str) -> Result<String> {
     if let Some(token) = named {
         return Ok(token.to_string());
     }
-    if lower.starts_with('f') {
-        if let Ok(n) = lower[1..].parse::<u32>() {
+    if let Some(rest) = lower.strip_prefix('f') {
+        if let Ok(n) = rest.parse::<u32>() {
             if (1..=12).contains(&n) {
                 return Ok(format!("{{F{n}}}"));
             }

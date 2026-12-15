@@ -2563,6 +2563,78 @@ async fn import_sessions(
     Json(json!({"imported": ids.len(), "skipped": skipped, "ids": ids})).into_response()
 }
 
+/// Remove an installed skill/plugin directory from a known extensions root.
+/// Only workspace/user roots are searched; the target must stay inside the
+/// root (canonicalized) and contain the expected manifest.
+async fn delete_extension_dir(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((kind, name)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if !valid_plugin_name(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("invalid name '{name}'")})),
+        )
+            .into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let (roots, manifest): (Vec<std::path::PathBuf>, &str) = match kind.as_str() {
+        "skills" => (
+            vec![
+                ws.join(".zcode").join("skills"),
+                ws.join(".agents").join("skills"),
+                st.config.data_dir.join("skills"),
+            ],
+            "SKILL.md",
+        ),
+        "plugins" => (
+            vec![
+                ws.join(".zcode").join("plugins"),
+                st.config.data_dir.join("plugins"),
+            ],
+            "plugin.json",
+        ),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "kind must be skills|plugins"})),
+            )
+                .into_response()
+        }
+    };
+    for root in roots {
+        let candidate = root.join(&name);
+        let Ok(canon_root) = std::fs::canonicalize(&root) else {
+            continue;
+        };
+        let Ok(canon) = std::fs::canonicalize(&candidate) else {
+            continue;
+        };
+        if !canon.starts_with(&canon_root) || !canon.is_dir() || !canon.join(manifest).exists() {
+            continue;
+        }
+        return match std::fs::remove_dir_all(&canon) {
+            Ok(()) => {
+                Json(json!({"deleted": name, "path": canon.display().to_string()})).into_response()
+            }
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+                .into_response(),
+        };
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"error": format!("{kind} '{name}' not found in any extensions root")})),
+    )
+        .into_response()
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -2604,6 +2676,10 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
         .route("/api/extensions/install", post(install_plugin))
         .route("/api/extensions/install-skill", post(install_skill))
+        .route(
+            "/api/extensions/:kind/:name",
+            axum::routing::delete(delete_extension_dir),
+        )
         .route("/api/sessions/import", post(import_sessions))
         .route(
             "/api/mcp/servers",
@@ -3554,6 +3630,27 @@ mod tests {
             .unwrap()
             .iter()
             .any(|s| s["name"] == "reviewer"));
+        // delete installed skill + plugin
+        let del_skill = client
+            .delete(format!("{base}/api/extensions/skills/reviewer"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_skill.status().as_u16(), 200);
+        assert!(!dir.join(".zcode/skills/reviewer").exists());
+        let del_plugin = client
+            .delete(format!("{base}/api/extensions/plugins/demo"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_plugin.status().as_u16(), 200);
+        assert!(!dir.join(".zcode/plugins/demo").exists());
+        let del_again = client
+            .delete(format!("{base}/api/extensions/skills/reviewer"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_again.status().as_u16(), 404);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

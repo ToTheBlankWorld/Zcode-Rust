@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, API_BASE } from "./api";
 import { IconFolder } from "./icons";
 
 /** Workspace file browser backed by the real list_dir/read_file tools. */
 export default function FileExplorer() {
   const [dir, setDir] = useState("");
   const [entries, setEntries] = useState<string[]>([]);
-  const [preview, setPreview] = useState<{ path: string; text: string } | null>(null);
+  const [preview, setPreview] = useState<{ path: string; text: string; image?: boolean } | null>(null);
   const [err, setErr] = useState("");
 
   async function load(path: string) {
@@ -22,6 +22,7 @@ export default function FileExplorer() {
   async function open(entry: string) {
     const rel = dir ? `${dir}/${entry.replace(/\/$/, "")}` : entry.replace(/\/$/, "");
     if (entry.endsWith("/")) { await load(rel); return; }
+    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(rel)) { setPreview({ path: rel, text: "", image: true }); return; }
     try {
       const r = await api.execTool("read_file", { path: rel });
       setPreview({ path: rel, text: String(r.result?.content ?? "") });
@@ -51,7 +52,11 @@ export default function FileExplorer() {
             <span>{preview.path}</span>
             <button onClick={() => setPreview(null)}>close</button>
           </div>
-          <pre>{preview.text}</pre>
+          {preview.image ? (
+            <img className="file-preview-img" src={`${API_BASE}/api/files/raw?path=${encodeURIComponent(preview.path)}`} alt={preview.path} />
+          ) : (
+            <pre>{preview.text}</pre>
+          )}
         </div>
       )}
     </div>

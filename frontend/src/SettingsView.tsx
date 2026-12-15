@@ -621,18 +621,82 @@ function BrowserPage(props: Props) {
   );
 }
 
-function ComputerPage() {
+function ComputerPage(props: Props) {
+  const [shot, setShot] = useState<string | null>(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [tx, setTx] = useState("400");
+  const [ty, setTy] = useState("300");
+  const [typeText, setTypeText] = useState("");
+  const [keyName, setKeyName] = useState("enter");
+  async function runTool(args: any): Promise<any> {
+    const r = await api.execTool("computer_use", args);
+    return r.result ?? r;
+  }
+  async function screenshot() {
+    setBusy(true); setMsg("");
+    try {
+      const v = await runTool({ op: "screenshot" });
+      setShot(String(v.path));
+      setMsg(`Saved ${v.path} (${v.width}×${v.height}, ${Number(v.bytes ?? 0).toLocaleString()} bytes)`);
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+    setBusy(false);
+  }
+  async function act(args: any, label: string) {
+    setBusy(true); setMsg("");
+    try {
+      const cfg = ((await api.config()).config ?? {}) as Record<string, any>;
+      const mode = String(cfg.permission_mode ?? "");
+      if (mode !== "full") {
+        setMsg(`${label} needs Full access mode: desktop input is approval-gated per action during chat turns, and direct tests require Full mode. Switch in the composer permission menu (or General settings), then retry.`);
+        setBusy(false);
+        return;
+      }
+      const v = await runTool(args);
+      setMsg(`${label}: ${JSON.stringify(v)}`);
+    } catch (e: any) { setMsg(String(e?.message ?? e)); }
+    setBusy(false);
+  }
+  const num = (s: string) => Math.max(0, Math.round(Number(s) || 0));
   return (
-    <PageCard>
-      <div className="honest-card">
-        <IconCursor />
-        <div>
-          <strong>Computer Use is not available in the Rust build</strong>
-          <p className="muted">The original's CUA (mouse/keyboard desktop control) is not implemented here, and this page won't pretend otherwise. The agent works through workspace files, the terminal, Git, MCP servers, and plugin tools — all permission-gated and audited.</p>
+    <>
+      <PageCard>
+        <Row label="Desktop host" hint="Windows: GDI screen capture + user32 mouse_event + SendKeys (no shell). Other platforms report unsupported.">
+          <Badge tone="ok">Windows interop</Badge>
+        </Row>
+        <Row label="Permission model" hint="Input actions (move/click/type/key/scroll) require Full mode or explicit chat approval; denied in read-only mode. Screenshot is observation-only.">
+          <Badge tone="rust">Approval-gated</Badge>
+        </Row>
+        <p className="muted">Agents use the same <span className="mono">computer_use</span> tool during chat. Screenshots save to <span className="mono">.zcode/screenshots/</span> in the workspace — open them here or in the Files pane. Text-only models receive the saved path; vision-capable providers can be given the file via @mention. Every input action is written to the audit log.</p>
+      </PageCard>
+      <PageCard>
+        <h3 className="settings-card-title">Screenshot</h3>
+        <div className="settings-actions">
+          <Button disabled={busy} onClick={() => void screenshot()}>Capture primary screen</Button>
         </div>
-        <Badge tone="rust">Not implemented</Badge>
-      </div>
-    </PageCard>
+        {shot && <img className="cu-shot" src={`${API_BASE}/api/files/raw?path=${encodeURIComponent(shot)}`} alt={`Screenshot ${shot}`} />}
+        {msg && <p className="muted wrap-any">{msg}</p>}
+        {shot && <p className="muted mono">{shot}</p>}
+      </PageCard>
+      <PageCard>
+        <h3 className="settings-card-title">Input tests (Full access mode required)</h3>
+        <div className="cu-row">
+          <Field label="X"><input className="settings-input cu-num" value={tx} onChange={(e) => setTx(e.target.value)} inputMode="numeric" /></Field>
+          <Field label="Y"><input className="settings-input cu-num" value={ty} onChange={(e) => setTy(e.target.value)} inputMode="numeric" /></Field>
+          <div className="settings-actions">
+            <Button variant="outline" disabled={busy} onClick={() => void act({ op: "move", x: num(tx), y: num(ty) }, "Move")}>Move</Button>
+            <Button variant="outline" disabled={busy} onClick={() => void act({ op: "click", x: num(tx), y: num(ty) }, "Click")}>Click</Button>
+          </div>
+        </div>
+        <Field label="Type text into the focused window">
+          <span className="cu-inline"><input className="settings-input" value={typeText} onChange={(e) => setTypeText(e.target.value)} placeholder="text to type…" /><Button variant="outline" disabled={busy || !typeText} onClick={() => void act({ op: "type", text: typeText }, "Type")}>Type</Button></span>
+        </Field>
+        <Field label="Key (enter, tab, esc, f5, ctrl+l, …)">
+          <span className="cu-inline"><input className="settings-input" value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="enter" /><Button variant="outline" disabled={busy || !keyName.trim()} onClick={() => void act({ op: "key", text: keyName.trim() }, "Key")}>Press</Button></span>
+        </Field>
+        {msg && <p className="muted wrap-any">{msg}</p>}
+      </PageCard>
+    </>
   );
 }
 
@@ -846,17 +910,42 @@ function CommandsPage() {
   );
 }
 
-function HooksPage() {
+function HooksPage(props: Props) {
   const [ext, setExt] = useState<any>(null);
+  const [out, setOut] = useState("");
+  const [busyKey, setBusyKey] = useState("");
   useEffect(() => { void (async () => { try { setExt((await req("/api/extensions")).extensions); } catch { /* offline */ } })(); }, []);
-  const hooks: string[] = [];
+  const rows: { plugin: string; event: string; command: string[] }[] = [];
   for (const p of ext?.plugins ?? []) {
-    for (const h of p.hooks ?? []) hooks.push(`${p.name}: ${typeof h === "string" ? h : JSON.stringify(h)}`);
+    for (const h of p.hooks ?? []) rows.push({ plugin: p.name, event: String(h.event ?? ""), command: (h.command ?? []).map(String) });
+  }
+  async function runHook(plugin: string, event: string) {
+    const key = `${plugin}:${event}`;
+    setBusyKey(key); setOut("");
+    try {
+      const r = await req("/api/extensions/hooks/run", {
+        method: "POST",
+        body: JSON.stringify({ event, plugin, input: { manual: true, source: "settings" } }),
+      });
+      setOut(JSON.stringify(r.results ?? r, null, 2));
+    } catch (e: any) { setOut(String(e?.message ?? e)); }
+    setBusyKey("");
+    void props;
   }
   return (
     <PageCard>
-      {hooks.length === 0 && <p className="muted">No lifecycle hooks are registered in this workspace. In the Rust build, plugins declare permissioned tools (.zcode/plugins/&lt;id&gt;/plugin.json); lifecycle hooks from the original extension host are not executed here.</p>}
-      {hooks.map((h, i) => <p key={i} className="mono">{h}</p>)}
+      <p className="muted">Plugins declare lifecycle hooks in <span className="mono">plugin.json</span> as <span className="mono">{"\"hooks\": [{\"event\": \"on_tool_call\", \"command\": [\"python\", \"hook.py\"]}]}</span> (requires the <span className="mono">exec</span> capability; argv-only, no shell). <span className="mono">on_turn_start</span> fires at the start of every agent turn; <span className="mono">on_tool_call</span> fires before each tool execution and a non-zero exit <strong>vetoes</strong> the call. Hook input arrives as JSON in <span className="mono">ZCODE_HOOK_INPUT</span>.</p>
+      {rows.length === 0 && <p className="muted">No hooks declared by enabled plugins in this workspace. Add a plugin under <span className="mono">.zcode/plugins/&lt;id&gt;/plugin.json</span> with <span className="mono">exec</span> permission and a <span className="mono">hooks</span> array.</p>}
+      {rows.map((r) => (
+        <div key={`${r.plugin}-${r.event}-${r.command.join(" ")}`} className="settings-row">
+          <span><strong>{r.plugin}</strong> <Badge tone="ok">{r.event}</Badge> <span className="mono muted">{r.command.join(" ")}</span></span>
+          <Button size="sm" variant="outline" disabled={busyKey === `${r.plugin}:${r.event}`} onClick={() => void runHook(r.plugin, r.event)}>
+            {busyKey === `${r.plugin}:${r.event}` ? "Running…" : "Run now"}
+          </Button>
+        </div>
+      ))}
+      {(ext?.diagnostics ?? []).map((d: string, i: number) => <p key={i} className="muted">⚠ {d}</p>)}
+      {out && <pre className="tool-out settings-out">{out}</pre>}
     </PageCard>
   );
 }

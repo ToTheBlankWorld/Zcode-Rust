@@ -250,19 +250,41 @@ export default function App() {
     try {
       const { session } = await api.getSession(id);
       setWorkspacePath(session.workspace);
-      // Expand persisted tool_calls/tool messages into compact activity rows.
+      // Expand persisted tool_calls/tool messages into compact activity rows, and
+      // rebuild the "Worked for ..." line per turn from message timestamps.
       const expanded: UiMsg[] = [];
+      let turnStart: number | null = null;
+      let turnEndIdx = -1;
+      let lastTs = 0;
+      const closeTurn = (endTs: number) => {
+        if (turnStart !== null && turnEndIdx >= 0 && endTs > turnStart) {
+          expanded.splice(turnEndIdx + 1, 0, { role: "worked", content: fmtDuration(endTs - turnStart) });
+          turnEndIdx += 1;
+        }
+        turnStart = null; turnEndIdx = -1;
+      };
       for (const m of session.messages as any[]) {
         if (m.role === "system") continue;
-        if (m.role === "assistant" && Array.isArray(m.tool_calls)) {
+        const ts = typeof m.created_at === "number" ? m.created_at : 0;
+        if (ts > 0) lastTs = ts;
+        if (m.role === "user") {
+          closeTurn(ts);
+          turnStart = ts > 0 ? ts : null;
+          expanded.push({ role: m.role, content: m.content, toolName: m.name });
+          turnEndIdx = expanded.length - 1;
+        } else if (m.role === "assistant" && Array.isArray(m.tool_calls)) {
           for (const tc of m.tool_calls) expanded.push({ role: "tool_call", content: JSON.stringify(tc.arguments ?? {}), toolName: tc.name, toolId: tc.id });
           if (m.content) expanded.push({ role: "assistant", content: m.content });
+          if (expanded.length > 0) turnEndIdx = expanded.length - 1;
         } else if (m.role === "tool") {
           expanded.push({ role: "tool_result", content: m.content, toolName: m.name, toolId: m.tool_call_id, success: !String(m.content).startsWith("Error:") });
+          turnEndIdx = expanded.length - 1;
         } else {
           expanded.push({ role: m.role, content: m.content, toolName: m.name });
+          turnEndIdx = expanded.length - 1;
         }
       }
+      closeTurn(lastTs);
       setMessages(expanded);
     } catch { setMessages([]); }
   }, [histIdx]);
@@ -552,7 +574,6 @@ export default function App() {
           <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
           <span className="status-text">{online ? "Local workspace" : "Offline"}</span>
           <span className="spacer" />
-          <Tip label={theme === "dark" ? "Light theme" : "Dark theme"}><button className="icon-btn" aria-label="Toggle theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <IconSun /> : <IconMoon />}</button></Tip>
           <Tip label="Settings"><button className={`icon-btn ${paneTab === "settings" ? "active" : ""}`} aria-label="Settings" onClick={() => openPane("settings")}><IconGear /></button></Tip>
         </div>
       </aside>
@@ -780,6 +801,7 @@ export default function App() {
                 <section>
                   <h3>Provider &amp; model</h3>
                   <p className="muted">{status}</p>
+                  <div className="tool-row"><span>Theme</span><button onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Dark" : "Light"} — switch</button></div>
                   <label>Kind
                     <select value={providerKind} onChange={(e) => setProviderKind(e.target.value)}>
                       <option value="mock">mock (offline)</option>

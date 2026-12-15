@@ -2021,6 +2021,96 @@ async fn run_hooks_ep(
     Json(json!({"results": results})).into_response()
 }
 
+/// Indexes of automations due at `now_ms`: enabled and either never run
+/// (`last_run_at` missing/0) or interval elapsed since the last run.
+fn due_automation_indexes(items: &[Value], now_ms: i64) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, it)| {
+            if it.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
+                return None;
+            }
+            let interval_min = it
+                .get("interval_minutes")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(1440)
+                .max(1);
+            let last = it.get("last_run_at").and_then(|v| v.as_i64()).unwrap_or(0);
+            if last <= 0 || now_ms - last >= interval_min * 60_000 {
+                Some(i)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Background scheduler: every 20s, run due automations from the
+/// `automations` setting as real agent turns in fresh titled sessions.
+/// `last_run_at` is stamped before the run so overlapping ticks cannot
+/// double-run an item.
+async fn automation_scheduler(st: AppState) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        let items: Vec<Value> = match st.store.get_setting("automations") {
+            Ok(Some(Value::Array(a))) => a,
+            _ => continue,
+        };
+        if items.is_empty() {
+            continue;
+        }
+        let now = zcode_core::now_ms();
+        for idx in due_automation_indexes(&items, now) {
+            let (name, prompt) = {
+                let items_now: Vec<Value> = match st.store.get_setting("automations") {
+                    Ok(Some(Value::Array(a))) => a,
+                    _ => continue,
+                };
+                let Some(item) = items_now.get(idx) else {
+                    continue;
+                };
+                let name = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Automation")
+                    .to_string();
+                let prompt = item
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if prompt.is_empty() {
+                    continue;
+                }
+                // Stamp last_run_at before running (at-most-once per tick).
+                let mut stamped = items_now.clone();
+                if let Some(obj) = stamped[idx].as_object_mut() {
+                    obj.insert("last_run_at".into(), json!(now));
+                }
+                let _ = st.store.set_setting("automations", &Value::Array(stamped));
+                (name, prompt)
+            };
+            let eff = st.effective_config();
+            let mut sess = Session::new(
+                eff.workspace.to_string_lossy().to_string(),
+                eff.model.clone(),
+            );
+            sess.title = format!("Automation: {name}");
+            let _ = st.store.save_session(&sess);
+            let mut rt = st.runtime();
+            let _ = rt.refresh_mcp_tools().await;
+            let (tx, mut rx) = mpsc::channel::<AgentEvent>(128);
+            let run = rt.run_turn(&mut sess, &prompt, CancelToken::new(), tx);
+            let drain = async { while rx.recv().await.is_some() {} };
+            let _ = tokio::join!(run, drain);
+            let _ = st.store.save_session(&sess);
+            eprintln!("[automations] ran '{name}' -> session {}", sess.id);
+        }
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -2186,6 +2276,7 @@ pub async fn serve(
         audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
         auth_token: token,
     };
+    tokio::spawn(automation_scheduler(state.clone()));
     let app = router(state, static_dir);
     let listener = tokio::net::TcpListener::bind(format!("{bind}:{port}")).await?;
     tracing::info!(%bind, port, "zcode-rust server listening");
@@ -2862,5 +2953,17 @@ mod tests {
             .unwrap();
         assert_eq!(missing.status().as_u16(), 404);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn automation_due_logic() {
+        let now = 1_700_000_000_000i64;
+        let items = vec![
+            json!({"name": "a", "enabled": true, "interval_minutes": 60}), // never run -> due
+            json!({"name": "b", "enabled": true, "interval_minutes": 60, "last_run_at": now - 3_599_000}), // not yet
+            json!({"name": "c", "enabled": true, "interval_minutes": 60, "last_run_at": now - 3_600_000}), // exactly due
+            json!({"name": "d", "enabled": false, "interval_minutes": 1}), // disabled
+            json!({"name": "e", "enabled": true, "interval_minutes": 0, "last_run_at": now - 1}), // clamped to 1m, not due
+        ];
+        assert_eq!(super::due_automation_indexes(&items, now), vec![0, 2]);
     }
 }

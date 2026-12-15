@@ -89,6 +89,19 @@ function relTime(ts: number): string {
   if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
   return `${Math.floor(d / 86_400_000)}d`;
 }
+function comboMatches(e: KeyboardEvent, combo: string): boolean {
+  const parts = combo.toLowerCase().split("+").filter(Boolean);
+  const key = parts.filter((p) => !["ctrl", "shift", "alt", "meta", "cmd"].includes(p)).join("+");
+  if (!key || e.key.toLowerCase() !== key) return false;
+  if (parts.includes("ctrl") !== e.ctrlKey) return false;
+  if (parts.includes("shift") !== e.shiftKey) return false;
+  if (parts.includes("alt") !== e.altKey) return false;
+  if (parts.includes("meta") !== e.metaKey) return false;
+  return true;
+}
+function currentBindings(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem("zcode-shortcuts") ?? "{}") as Record<string, string>; } catch { return {}; }
+}
 function cleanPath(p: string): string {
   return typeof p === "string" ? p.split("\\\\?\\").join("") : p;
 }
@@ -257,9 +270,10 @@ export default function App() {
   // Keyboard shortcuts: Ctrl+N new task, Esc cancels a running turn.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "p")) { e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0); }
-      if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); void newSession(); }
-      if (e.ctrlKey && e.key === ",") { e.preventDefault(); setSettingsPage("general"); setSettingsOpen(true); }
+      const bindings = currentBindings();
+      if (comboMatches(e, bindings.palette ?? "ctrl+k") || (e.ctrlKey && e.key.toLowerCase() === "p")) { e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0); }
+      else if (comboMatches(e, bindings.newTask ?? "ctrl+n")) { e.preventDefault(); void newSession(); }
+      else if (comboMatches(e, bindings.settings ?? "ctrl+,")) { e.preventDefault(); setSettingsPage("general"); setSettingsOpen(true); }
       if (e.key === "Escape" && abortRef.current) { void cancel(); }
     };
     window.addEventListener("keydown", onKey);

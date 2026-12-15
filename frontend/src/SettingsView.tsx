@@ -746,20 +746,68 @@ function RemotePage(props: Props) {
   );
 }
 
-function ShortcutsPage() {
-  const rows: [string, string][] = [
-    ["Ctrl+N", "New task"],
-    ["Ctrl+K / Ctrl+P", "Command palette"],
-    ["Ctrl+,", "Settings"],
-    ["Ctrl+Enter in palette", "Run selected command"],
+function ShortcutsPage(props: Props) {
+  const [, save] = useSettings();
+  const [bindings, setBindings] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem("zcode-shortcuts") ?? "{}") as Record<string, string>; } catch { return {}; }
+  });
+  const [capturing, setCapturing] = useState<string | null>(null);
+  useEffect(() => {
+    if (!capturing) return;
+    const handler = (e: KeyboardEvent) => {
+      e.preventDefault(); e.stopPropagation();
+      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push("ctrl");
+      if (e.altKey) parts.push("alt");
+      if (e.shiftKey) parts.push("shift");
+      if (e.metaKey) parts.push("meta");
+      parts.push(e.key.toLowerCase());
+      const combo = parts.join("+");
+      const next = { ...bindings, [capturing]: combo };
+      setBindings(next);
+      localStorage.setItem("zcode-shortcuts", JSON.stringify(next));
+      void save({ shortcuts: next });
+      setCapturing(null);
+      props.pushToast(`Shortcut updated: ${combo}`);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [capturing, bindings, props, save]);
+  const rebindable: { id: string; label: string; def: string }[] = [
+    { id: "newTask", label: "New task", def: "ctrl+n" },
+    { id: "palette", label: "Command palette", def: "ctrl+k" },
+    { id: "settings", label: "Settings", def: "ctrl+," },
+  ];
+  const staticRows: [string, string][] = [
+    ["Ctrl+P", "Command palette (alias)"],
     ["Enter", "Send message"],
     ["Shift+Enter", "New line in composer"],
-    ["Esc", "Cancel running turn / close dialogs"],
+    ["Esc", "Cancel running turn"],
     ["↑ / ↓ in palette", "Navigate commands"],
+    ["@<query> in composer", "File mention (arrow keys + Enter to pick)"],
   ];
+  function resetAll() {
+    setBindings({});
+    localStorage.removeItem("zcode-shortcuts");
+    void save({ shortcuts: {} });
+    props.pushToast("Shortcuts reset to defaults");
+  }
   return (
     <PageCard>
-      {rows.map(([k, desc]) => (
+      <p className="muted">Click <strong>Rebind</strong>, then press the new combination. Bindings persist locally and in settings, and take effect immediately.</p>
+      {rebindable.map((r) => (
+        <div key={r.id} className="settings-row">
+          <span>{r.label}</span>
+          <span className="cu-inline">
+            <kbd className="kbd-chip">{bindings[r.id] ?? r.def}</kbd>
+            <Button size="sm" variant="outline" onClick={() => setCapturing(r.id)}>{capturing === r.id ? "Press keys…" : "Rebind"}</Button>
+          </span>
+        </div>
+      ))}
+      <div className="settings-actions"><Button size="sm" variant="outline" onClick={resetAll}>Reset all to defaults</Button></div>
+      <h3 className="settings-card-title">Fixed shortcuts</h3>
+      {staticRows.map(([k, desc]) => (
         <div key={k} className="settings-row"><span>{desc}</span><kbd className="kbd-chip">{k}</kbd></div>
       ))}
     </PageCard>
@@ -1347,6 +1395,12 @@ function WorktreesPage(props: Props) {
   useEffect(() => { void load(); }, [load]);
   async function create() {
     try {
+      const cfg = ((await api.config()).config ?? {}) as Record<string, any>;
+      const mode = String(cfg.permission_mode ?? "");
+      if (mode !== "workspace_write" && mode !== "full") {
+        props.pushToast("Worktree creation needs Auto-approve edits or Full access mode (switch in the composer permission menu or General settings)", "error");
+        return;
+      }
       const r = await api.execTool("git", { op: "worktree_create", path, ...(branch ? { branch } : {}) });
       setOut(JSON.stringify(r.result ?? r, null, 2));
       props.pushToast("Worktree created");

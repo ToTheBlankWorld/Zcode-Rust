@@ -713,11 +713,11 @@ impl McpService for HttpMcpClient {
     }
 }
 
+type ToolCache = HashMap<String, (std::time::Instant, Vec<McpToolDef>)>;
+
 /// Owns all configured MCP server connections. Servers are spawned lazily
 /// on first tool discovery and killed on removal/shutdown.
 #[derive(Default)]
-type ToolCache = HashMap<String, (std::time::Instant, Vec<McpToolDef>)>;
-
 pub struct McpManager {
     clients: Arc<Mutex<HashMap<String, Arc<dyn McpService>>>>,
     configs: Arc<Mutex<HashMap<String, McpServerConfig>>>,

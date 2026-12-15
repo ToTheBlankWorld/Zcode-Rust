@@ -22,7 +22,7 @@ const NAV: { section: string; items: { id: SettingsPage; label: string; icon: Re
     section: "Basics",
     items: [
       { id: "general", label: "General", icon: <IconSliders />, blurb: "Workspace, permissions, and defaults" },
-      { id: "appearance", label: "Appearance", icon: <IconSun />, blurb: "Theme and interface font size" },
+      { id: "appearance", label: "Appearance", icon: <IconSun />, blurb: "" },
       { id: "models", label: "Model settings", icon: <IconBox />, blurb: "Manage custom model providers. Once configured, they can be selected during chat." },
       { id: "browser", label: "Browser Use", icon: <IconGlobe />, blurb: "Fetch web pages with the SSRF-guarded browser_fetch tool" },
       { id: "computer", label: "Computer Use", icon: <IconMonitor />, blurb: "Desktop control (CUA) availability in this build" },
@@ -140,7 +140,7 @@ export default function SettingsView(props: Props) {
         </header>
         <div className="settings-content" key={page}>
           <h1 className="settings-title">{meta.label}</h1>
-          <p className="settings-blurb">{meta.blurb}</p>
+          {meta.blurb && <p className="settings-blurb">{meta.blurb}</p>}
           {page === "general" && <GeneralPage {...props} />}
           {page === "appearance" && <AppearancePage {...props} />}
           {page === "models" && <ModelsPage {...props} />}
@@ -236,7 +236,7 @@ function AppearancePage(props: Props) {
   const [, save] = useSettings();
   const [fontSize, setFontSize] = useState(() => Number(localStorage.getItem("zcode-ui-font-size") ?? 14));
   const [codeSize, setCodeSizeState] = useState(() => Number(localStorage.getItem("zcode-code-font-size") ?? 12));
-  const [lineNumbers, setLineNumbers] = useState(() => localStorage.getItem("zcode-code-line-numbers") === "1");
+  const [lineNumbers, setLineNumbers] = useState(() => localStorage.getItem("zcode-code-line-numbers") !== "0");
   const [wrap, setWrap] = useState(() => localStorage.getItem("zcode-code-wrap") === "wrap");
   const [lightCodeTheme, setLightCodeTheme] = useState("GitHub Light");
   const [darkCodeTheme, setDarkCodeTheme] = useState("GitHub Dark");
@@ -294,7 +294,7 @@ function AppearancePage(props: Props) {
     <div className="code-preview">
       <div className="code-preview-head">
         <span><strong>{label}</strong><small>{themeName}</small></span>
-        <Badge tone="rust">{badge}</Badge>
+        <span className="preview-badge">{badge}</span>
       </div>
       <pre className={`code-preview-body ${dark ? "dark" : "light"}`}>
         {previewLines(dark).map((line, i) => (

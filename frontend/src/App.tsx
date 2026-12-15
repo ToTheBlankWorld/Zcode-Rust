@@ -53,7 +53,7 @@ function renderRich(text: string): React.ReactNode {
   segments.forEach((seg, si) => {
     if (si % 2 === 1) {
       const body = seg.replace(/^[a-zA-Z0-9_-]*\n/, "").replace(/\n$/, "");
-      const numbered = localStorage.getItem("zcode-code-line-numbers") === "1";
+      const numbered = localStorage.getItem("zcode-code-line-numbers") !== "0";
       blocks.push(
         <pre key={`c${si}`} className="code-block">
           {numbered ? body.split("\n").map((l, li) => <span key={li} className="code-line"><span className="code-ln">{li + 1}</span>{l}</span>) : body}
@@ -550,7 +550,7 @@ export default function App() {
       && (timeFilter === "all" || (timeFilter === "today" ? now - s.updated_at < 86_400_000 : now - s.updated_at < 7 * 86_400_000))));
     const map = new Map<string, SessionSummary[]>();
     for (const s of list) {
-      const key = s.workspace || "—";
+      const key = cleanPath(s.workspace) || "—";
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(s);
     }
@@ -676,13 +676,12 @@ export default function App() {
             </div>
           )}
           {sessions.some((s) => !s.archived && !s.workspace) && <div className="task-section-label">Tasks</div>}
-          {booted && sessions.length === 0 && <p className="muted pad">No tasks yet.</p>}
+          {booted && sessions.length === 0 && projectRows.length === 0 && <p className="muted pad">No tasks yet.</p>}
           {sessions.length > 0 && grouped.length === 0 && <p className="muted pad">No tasks match “{searchQ}”.</p>}
         </div>
         <button className="sidebar-account" onClick={() => openSettings("general")} title={status} aria-label="Account and settings">
           <span className="account-avatar">Z</span>
           <span className="account-name">{online ? "Local workspace" : "Offline"}</span>
-          <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
           <span className="spacer" />
           <IconDevice className="account-device" />
           <IconGear />
@@ -740,7 +739,7 @@ export default function App() {
             </article>
           ))}
           {messages.map((m, i) => {
-            const msgTime = new Date(sessions.find((s) => s.id === activeId)?.updated_at ?? Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+            const msgTime = new Date(sessions.find((s) => s.id === activeId)?.updated_at ?? Date.now()).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
             const callArgs = m.toolId ? (messages.find((x) => x.toolId === m.toolId && x.role === "tool_call")?.content ?? "{}") : "{}";
             if (m.role === "worked") {
               let start = 0;

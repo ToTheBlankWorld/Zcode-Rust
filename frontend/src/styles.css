@@ -525,7 +525,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .header-ws-btn .chev { width: 12px; height: 12px; }
 .composer-context { display: flex; align-items: center; gap: 4px; padding: 0 2px 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
 .composer-ws { color: var(--text); }
-.empty-watermark { position: absolute; left: 50%; top: -168px; transform: translateX(-50%); width: 340px; pointer-events: none; user-select: none; }
+.empty-watermark { position: absolute; left: 50%; top: -205px; transform: translateX(-50%); width: 440px; pointer-events: none; user-select: none; }
 .empty-hero h2 { font-size: 28px; }
 .msg pre { font-size: 14px; }
 .worked-line { color: var(--dim); }
@@ -599,3 +599,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .donut-center { fill: var(--text); font-size: 17px; font-weight: 650; }
 .donut-legend { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 8px; }
 .donut-legend-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+
+.preview-badge { background: var(--surface-hover); border: 1px solid var(--border); color: var(--dim); border-radius: 99px; padding: 2px 10px; font-size: 11px; font-weight: 550; flex: none; }

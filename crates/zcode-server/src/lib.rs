@@ -2111,6 +2111,221 @@ async fn automation_scheduler(st: AppState) {
     }
 }
 
+#[derive(Deserialize)]
+pub struct PluginInstallBody {
+    pub source: String,
+}
+fn valid_plugin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+fn copy_plugin_dir(
+    src: &std::path::Path,
+    dest: &std::path::Path,
+    count: &mut u32,
+    bytes: &mut u64,
+) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            return Err(format!(
+                "refusing to copy symlink {}",
+                entry.path().display()
+            ));
+        }
+        *count += 1;
+        if *count > 300 {
+            return Err("plugin contains more than 300 entries".into());
+        }
+        let to = dest.join(entry.file_name());
+        if ft.is_dir() {
+            copy_plugin_dir(&entry.path(), &to, count, bytes)?;
+        } else if ft.is_file() {
+            let size = entry.metadata().map_err(|e| e.to_string())?.len();
+            *bytes += size;
+            if *bytes > 20 * 1024 * 1024 {
+                return Err("plugin exceeds 20 MiB".into());
+            }
+            std::fs::copy(entry.path(), &to).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+/// Install a plugin from a local folder (must contain plugin.json) into
+/// `<workspace>/.zcode/plugins/<name>`. No network fetch, no overwrite.
+async fn install_plugin(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PluginInstallBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let src_raw = std::path::PathBuf::from(&body.source);
+    let src_joined = if src_raw.is_absolute() {
+        src_raw
+    } else {
+        ws.join(src_raw)
+    };
+    let src = match std::fs::canonicalize(&src_joined) {
+        Ok(p) if p.is_dir() => p,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": format!("source folder not found: {}", body.source)})),
+            )
+                .into_response()
+        }
+    };
+    let manifest = src.join("plugin.json");
+    let text = match std::fs::read_to_string(&manifest) {
+        Ok(t) => t,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "source folder must contain plugin.json"})),
+            )
+                .into_response()
+        }
+    };
+    let v: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": format!("invalid plugin.json: {e}")})),
+            )
+                .into_response()
+        }
+    };
+    let name = v
+        .get("name")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| src.file_name().map(|s| s.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    if !valid_plugin_name(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("invalid plugin name '{name}'")})),
+        )
+            .into_response();
+    }
+    let dest = ws.join(".zcode").join("plugins").join(&name);
+    if dest.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!("plugin '{name}' is already installed at {}; remove it first", dest.display())})),
+        )
+            .into_response();
+    }
+    let (mut count, mut bytes) = (0u32, 0u64);
+    match copy_plugin_dir(&src, &dest, &mut count, &mut bytes) {
+        Ok(()) => {
+            Json(json!({"installed": name, "path": dest.display().to_string(), "entries": count}))
+                .into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SessionImportBody {
+    pub sessions: Value,
+}
+/// Import exported conversations ({sessions:[...]} from Settings → Data sync).
+/// New ids are assigned; messages are validated by deserialization.
+async fn import_sessions(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SessionImportBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let arr = match body.sessions.as_array() {
+        Some(a) if a.len() <= 100 => a.clone(),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "sessions must be an array of at most 100 items"})),
+            )
+                .into_response()
+        }
+    };
+    let eff = st.effective_config();
+    let mut ids: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for item in &arr {
+        let messages: Vec<zcode_core::Message> =
+            match item.get("messages").cloned().map(serde_json::from_value) {
+                Some(Ok(m)) => m,
+                _ => {
+                    skipped += 1;
+                    continue;
+                }
+            };
+        if messages.len() > 1000 {
+            skipped += 1;
+            continue;
+        }
+        let ws = item
+            .get("workspace")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| eff.workspace.to_string_lossy().to_string());
+        let model = item
+            .get("model")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| eff.model.clone());
+        let mut sess = Session::new(ws, model);
+        let title = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Imported task")
+            .trim();
+        sess.title = if title.is_empty() {
+            "Imported task".into()
+        } else {
+            title.chars().take(200).collect()
+        };
+        sess.messages = messages;
+        if let Some(c) = item.get("created_at").and_then(|v| v.as_i64()) {
+            if c > 0 {
+                sess.created_at = c;
+            }
+        }
+        if let Some(u) = item.get("updated_at").and_then(|v| v.as_i64()) {
+            if u > 0 {
+                sess.updated_at = u;
+            }
+        }
+        if let Some(u) = item
+            .get("total_usage")
+            .and_then(|v| serde_json::from_value::<zcode_core::Usage>(v.clone()).ok())
+        {
+            sess.total_usage = u;
+        }
+        if st.store.save_session(&sess).is_ok() {
+            ids.push(sess.id.clone());
+        } else {
+            skipped += 1;
+        }
+    }
+    Json(json!({"imported": ids.len(), "skipped": skipped, "ids": ids})).into_response()
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -2150,6 +2365,8 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/tools/execute", post(execute_tool))
         .route("/api/files/raw", get(get_raw_file))
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
+        .route("/api/extensions/install", post(install_plugin))
+        .route("/api/sessions/import", post(import_sessions))
         .route(
             "/api/mcp/servers",
             get(list_mcp_servers).post(upsert_mcp_server),
@@ -2965,5 +3182,95 @@ mod tests {
             json!({"name": "e", "enabled": true, "interval_minutes": 0, "last_run_at": now - 1}), // clamped to 1m, not due
         ];
         assert_eq!(super::due_automation_indexes(&items, now), vec![0, 2]);
+    }
+    #[tokio::test]
+    async fn plugin_install_and_session_import_roundtrip() {
+        let (base, dir) = spawn_test_server("installimport").await;
+        // plugin install from a local folder
+        let srcdir = dir.join("incoming").join("demo");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::write(
+            srcdir.join("plugin.json"),
+            r#"{"name":"demo","version":"1.0.0","description":"demo","permissions":["exec"],"tools":[{"name":"echo","command":["python","t.py"]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(srcdir.join("t.py"), "print('hi')\n").unwrap();
+        let client = reqwest::Client::new();
+        let ok = client
+            .post(format!("{base}/api/extensions/install"))
+            .json(&json!({"source": "incoming/demo"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            ok.status().as_u16(),
+            200,
+            "{:?}",
+            ok.text().await.unwrap_or_default()
+        );
+        assert!(dir.join(".zcode/plugins/demo/plugin.json").exists());
+        let dup = client
+            .post(format!("{base}/api/extensions/install"))
+            .json(&json!({"source": "incoming/demo"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup.status().as_u16(), 409);
+        // bad plugin name rejected
+        let bad = dir.join("incoming2");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("plugin.json"), r#"{"name":"../evil"}"#).unwrap();
+        let badresp = client
+            .post(format!("{base}/api/extensions/install"))
+            .json(&json!({"source": "incoming2"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(badresp.status().as_u16(), 400);
+        // discovery sees the installed plugin
+        let ext: Value = client
+            .get(format!("{base}/api/extensions"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(ext["extensions"]["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "demo"));
+        // session import
+        let payload = json!({"sessions": [
+            {"title": "Imported one", "workspace": dir.to_string_lossy(), "model": "mock-1",
+             "messages": [{"id": "m1", "role": "user", "content": "hello import", "created_at": 1700000000000i64}]},
+            {"title": "broken", "messages": "nope"}
+        ]});
+        let imp: Value = client
+            .post(format!("{base}/api/sessions/import"))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(imp["imported"].as_u64(), Some(1), "{imp}");
+        assert_eq!(imp["skipped"].as_u64(), Some(1));
+        let list: Value = client
+            .get(format!("{base}/api/sessions"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["title"] == "Imported one"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

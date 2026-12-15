@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
   <img src="https://img.shields.io/badge/Rust-stable-orange" alt="Rust" />
   <img src="https://img.shields.io/badge/Tauri-2-FFC131" alt="Tauri 2" />
-  <img src="https://img.shields.io/badge/Version-0.1.0--rc5-red" alt="Version 0.1.0-rc5" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--rc8-red" alt="Version 0.1.0-rc5" />
 </p>
 
 <p align="center">
@@ -75,6 +75,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
   optional git-worktree isolation
 - 🌐 **Remote** — host registry, leases, heartbeat, acknowledged replay log,
   authenticated cross-host execution
+- 📏 **Workspace instructions** — `AGENTS.md` + `.zcode/rules/*.md` loaded into every prompt
 - 💾 **Persistence** — SQLite sessions/settings/approvals with migrations;
   filesystem watcher streamed to the UI
 

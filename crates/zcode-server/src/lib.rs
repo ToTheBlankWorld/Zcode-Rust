@@ -267,6 +267,11 @@ pub struct ChatBody {
     pub session_id: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// Workspace-relative (or workspace-contained absolute) image paths to
+    /// attach to this turn as multimodal content. Missing/oversized files
+    /// are skipped silently.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 #[derive(Deserialize)]
 pub struct SessionBody {
@@ -495,6 +500,79 @@ async fn cancel_session(State(st): State<AppState>, Path(id): Path<String>) -> i
     }
 }
 
+fn b64_encode(data: &[u8]) -> String {
+    const ALPHA: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(ALPHA[(n >> 18) as usize & 63] as char);
+        out.push(ALPHA[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHA[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHA[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Expand requested image paths to data URLs. Paths (relative or absolute)
+/// must canonicalize inside the session workspace; capped at 4 images / 5MB.
+fn image_data_urls(workspace: &str, paths: &[String]) -> Vec<String> {
+    let ws = std::path::Path::new(workspace);
+    let Ok(ws_canon) = std::fs::canonicalize(ws) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for p in paths.iter().take(4) {
+        let mime = match p
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => continue,
+        };
+        let candidate = if std::path::Path::new(p).is_absolute() {
+            std::path::PathBuf::from(p)
+        } else {
+            ws.join(p)
+        };
+        let Ok(canon) = std::fs::canonicalize(&candidate) else {
+            continue;
+        };
+        if !canon.starts_with(&ws_canon) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&canon) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > 5 * 1024 * 1024 {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&canon) else {
+            continue;
+        };
+        out.push(format!("data:{mime};base64,{}", b64_encode(&bytes)));
+    }
+    out
+}
+
 async fn chat_sse(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -530,6 +608,13 @@ async fn chat_sse(
     let mut runtime = st.runtime();
     if body.plan_mode {
         runtime.enable_plan_mode();
+    }
+    if !body.images.is_empty() {
+        let urls = image_data_urls(&session.workspace, &body.images);
+        *runtime
+            .user_images
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = urls;
     }
     let _ = runtime.refresh_mcp_tools().await;
     let cancel = CancelToken::new();

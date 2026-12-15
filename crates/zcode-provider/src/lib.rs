@@ -36,6 +36,11 @@ pub struct ChatRequest {
     /// OpenAI-compatible response format ("json_object" / "text").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_format: Option<String>,
+    /// Data-URL images attached to the latest user turn (transient: never
+    /// persisted in session history). Serializers attach them to the last
+    /// user message as multimodal content parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 impl ChatRequest {
     pub fn new(model: impl Into<String>, messages: Vec<Message>) -> Self {
@@ -47,6 +52,7 @@ impl ChatRequest {
             max_tokens: 4096,
             reasoning_effort: None,
             response_format: None,
+            images: vec![],
         }
     }
 }
@@ -288,7 +294,13 @@ pub fn build_provider(
 }
 
 pub fn openai_messages(messages: &[Message]) -> Vec<Value> {
-    messages.iter().map(|m| {
+    openai_messages_with_images(messages, &[])
+}
+
+/// Like `openai_messages`, but when `images` (data URLs) are present they are
+/// attached as `image_url` parts on the last plain user message.
+pub fn openai_messages_with_images(messages: &[Message], images: &[String]) -> Vec<Value> {
+    let mut out: Vec<Value> = messages.iter().map(|m| {
         let mut o = serde_json::json!({"role": m.role.as_str(), "content": m.content});
         if !m.tool_calls.is_empty() {
             o["tool_calls"] = Value::Array(m.tool_calls.iter().map(|tc| serde_json::json!({"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": tc.arguments.to_string()}})).collect());
@@ -296,7 +308,39 @@ pub fn openai_messages(messages: &[Message]) -> Vec<Value> {
         if let Some(id) = &m.tool_call_id { o["tool_call_id"] = Value::String(id.clone()); }
         if let Some(n) = &m.name { if m.role == zcode_core::Role::Tool { /* tool messages use name optionally */ let _ = n; } }
         o
-    }).collect()
+    }).collect();
+    if !images.is_empty() {
+        if let Some(slot) = out.iter_mut().rev().find(|o| {
+            o.get("role").and_then(|r| r.as_str()) == Some("user")
+                && o.get("tool_calls").is_none()
+                && o.get("tool_call_id").is_none()
+        }) {
+            let text = slot
+                .get("content")
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut parts = vec![serde_json::json!({"type": "text", "text": text})];
+            for url in images {
+                parts.push(serde_json::json!({"type": "image_url", "image_url": {"url": url}}));
+            }
+            slot["content"] = Value::Array(parts);
+        }
+    }
+    out
+}
+
+/// Build an Anthropic image content block from a `data:{mime};base64,{data}`
+/// URL. Returns None for malformed input.
+pub fn anthropic_image_block(data_url: &str) -> Option<Value> {
+    let rest = data_url.strip_prefix("data:")?;
+    let (mime, data) = rest.split_once(";base64,")?;
+    if mime.is_empty() || data.is_empty() {
+        return None;
+    }
+    Some(
+        serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}),
+    )
 }
 pub fn openai_tools(tools: &[ToolSpec]) -> Vec<Value> {
     tools.iter().map(|t| serde_json::json!({"type":"function","function":{"name":t.name,"description":t.description,"parameters":t.parameters}})).collect()
@@ -335,7 +379,7 @@ impl ModelProvider for OpenAiCompatibleProvider {
         tx: mpsc::Sender<StreamChunk>,
     ) -> Result<ProviderResponse> {
         use futures_util::StreamExt;
-        let mut body = serde_json::json!({"model": req.model, "messages": openai_messages(&req.messages), "stream": true, "temperature": req.temperature, "max_tokens": req.max_tokens});
+        let mut body = serde_json::json!({"model": req.model, "messages": openai_messages_with_images(&req.messages, &req.images), "stream": true, "temperature": req.temperature, "max_tokens": req.max_tokens});
         if !req.tools.is_empty() {
             body["tools"] = Value::Array(openai_tools(&req.tools));
         }
@@ -600,6 +644,21 @@ impl ModelProvider for AnthropicProvider {
             }
             msgs.push(serde_json::json!({"role": role, "content": content}));
         }
+        if !req.images.is_empty() {
+            if let Some(slot) = msgs
+                .iter_mut()
+                .rev()
+                .find(|o| o.get("role").and_then(|r| r.as_str()) == Some("user"))
+            {
+                if let Some(content) = slot["content"].as_array_mut() {
+                    for url in &req.images {
+                        if let Some(block) = anthropic_image_block(url) {
+                            content.push(block);
+                        }
+                    }
+                }
+            }
+        }
         // reasoning_effort/response_format are OpenAI-specific; Anthropic
         // has no direct equivalents in this adapter and they are ignored.
         let _ = (&req.reasoning_effort, &req.response_format);
@@ -758,6 +817,34 @@ impl ModelProvider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn openai_images_attach_to_last_user_message() {
+        let msgs = vec![
+            Message::user("first"),
+            Message::assistant("reply"),
+            Message::user("look at this"),
+        ];
+        let url = "data:image/png;base64,iVBORw0KGgo=";
+        let out = openai_messages_with_images(&msgs, &[url.to_string()]);
+        assert_eq!(out[0]["content"], "first");
+        assert_eq!(out[1]["content"], "reply");
+        let parts = out[2]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "look at this");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[1]["image_url"]["url"], url);
+        // No images: plain string content, unchanged legacy shape.
+        let out2 = openai_messages_with_images(&msgs, &[]);
+        assert_eq!(out2[2]["content"], "look at this");
+        // Anthropic block builder.
+        let block = anthropic_image_block(url).unwrap();
+        assert_eq!(block["type"], "image");
+        assert_eq!(block["source"]["media_type"], "image/png");
+        assert_eq!(block["source"]["data"], "iVBORw0KGgo=");
+        assert!(anthropic_image_block("not-a-data-url").is_none());
+    }
+
     #[tokio::test]
     async fn mock_streams_and_echoes() {
         let p = MockProvider::new();

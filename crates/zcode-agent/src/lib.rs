@@ -33,6 +33,10 @@ pub struct AgentRuntime {
     pub workspace_instructions: String,
     /// Enabled plugin lifecycle hooks (populated by refresh_extensions).
     pub hooks: Vec<HookSpec>,
+    /// Data-URL images for the next user turn only; taken (consumed) when
+    /// the first provider request of the turn is built. Mutex because
+    /// `run_turn` takes `&self`.
+    pub user_images: std::sync::Mutex<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +190,7 @@ impl AgentRuntime {
             plan_mode: false,
             workspace_instructions: String::new(),
             hooks: Vec::new(),
+            user_images: std::sync::Mutex::new(Vec::new()),
         }
     }
     pub fn with_approver(mut self, approver: Arc<dyn Approver>) -> Self {
@@ -194,6 +199,11 @@ impl AgentRuntime {
     }
     pub fn with_mcp(mut self, mcp: Arc<zcode_mcp::McpManager>) -> Self {
         self.mcp = Some(mcp);
+        self
+    }
+    /// Attach data-URL images to the next user turn's first provider request.
+    pub fn with_user_images(self, images: Vec<String>) -> Self {
+        *self.user_images.lock().unwrap_or_else(|e| e.into_inner()) = images;
         self
     }
     /// Discover tools from all enabled MCP servers and register them.
@@ -467,6 +477,9 @@ impl AgentRuntime {
                 max_tokens: self.config.max_tokens,
                 reasoning_effort: None,
                 response_format: None,
+                images: std::mem::take(
+                    &mut *self.user_images.lock().unwrap_or_else(|e| e.into_inner()),
+                ),
             };
             let (chunk_tx, mut chunk_rx) = mpsc::channel::<StreamChunk>(64);
             // forward chunks concurrently while streaming

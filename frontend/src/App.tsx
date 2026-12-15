@@ -678,6 +678,7 @@ export default function App() {
     turnStartRef.current = Date.now();
     setLastTurn(null);
     let sentText = text;
+    const imagePaths: string[] = [];
     {
       // Structured mention tokens from the @ panel: skills, agents, sessions.
       for (const m of text.matchAll(/@skill:([A-Za-z0-9._-]+)/g)) {
@@ -735,6 +736,7 @@ export default function App() {
       for (const p of paths) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(p)) {
           sentText += `\n\n[Attached image: @${p}]`;
+          imagePaths.push(p);
           continue;
         }
         try {
@@ -790,7 +792,7 @@ export default function App() {
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
-    try { await streamChat(sid, sentText, onEvent, ac.signal, model, planMode); }
+    try { await streamChat(sid, sentText, onEvent, ac.signal, model, planMode, imagePaths); }
     catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
     setBusy(false); void refreshSessions();
   }

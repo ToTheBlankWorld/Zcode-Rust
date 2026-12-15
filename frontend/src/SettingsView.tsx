@@ -1839,15 +1839,23 @@ function SyncPage(props: Props) {
         const pf = (await req("/api/profiles")).profiles ?? [];
         profiles = pf.map((p: any) => ({ name: p.name, kind: p.kind, model: p.model, base_url: p.base_url ?? "" }));
       } catch { /* ignore */ }
+      let boards: any[] = [];
+      try {
+        const bl = (await req("/api/whiteboards")).boards ?? [];
+        for (const b of bl.slice(0, 20)) {
+          try { boards.push(await req(`/api/whiteboards/${encodeURIComponent(b.name)}`)); } catch { /* skip */ }
+        }
+      } catch { /* ignore */ }
       const bundle: Record<string, any> = { exported_at: new Date().toISOString(), format: 2, sessions: full };
       if (settings) bundle.settings = settings;
       if (profiles.length) bundle.profiles = profiles;
+      if (boards.length) bundle.whiteboards = boards;
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url; a.download = "zcode-rust-data.json"; a.click();
       URL.revokeObjectURL(url);
-      props.pushToast(`Exported ${full.length} conversations${settings ? " + settings" : ""}${profiles.length ? ` + ${profiles.length} profiles` : ""} (secrets excluded)`);
+      props.pushToast(`Exported ${full.length} conversations${settings ? " + settings" : ""}${profiles.length ? ` + ${profiles.length} profiles` : ""}${boards.length ? ` + ${boards.length} whiteboards` : ""} (secrets excluded)`);
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   async function importFile(file: File) {
@@ -1865,6 +1873,14 @@ function SyncPage(props: Props) {
           try { await req("/api/profiles", { method: "POST", body: JSON.stringify({ name: String(p.name), kind: String(p.kind ?? "openai"), model: String(p.model ?? ""), base_url: String(p.base_url ?? "") }) }); added++; } catch { /* duplicate or invalid: skip */ }
         }
         if (added) parts.push(`${added} profiles`);
+      }
+      if (Array.isArray(parsed?.whiteboards)) {
+        let added = 0;
+        for (const b of parsed.whiteboards) {
+          if (!b?.name) continue;
+          try { await req("/api/whiteboards", { method: "POST", body: JSON.stringify({ name: String(b.name), strokes: Array.isArray(b.strokes) ? b.strokes : [] }) }); added++; } catch { /* skip */ }
+        }
+        if (added) parts.push(`${added} whiteboards`);
       }
       const sessions = (parsed as any).sessions ?? parsed;
       if (Array.isArray(sessions) && sessions.length) {

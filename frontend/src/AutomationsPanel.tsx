@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, API_BASE } from "./api";
+import { api, API_BASE, streamChat, type AgentEvent } from "./api";
 import { Button } from "./components/ui/button";
 
-interface Automation { name: string; prompt: string; interval_minutes: number; enabled: boolean }
+interface Automation { name: string; prompt: string; interval_minutes: number; enabled: boolean; last_run_at?: number }
+
+function relTime(ts: number): string {
+  const d = Date.now() - ts;
+  if (d < 60_000) return "just now";
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`;
+  return `${Math.floor(d / 86_400_000)}d ago`;
+}
 
 export default function AutomationsPanel() {
   const [items, setItems] = useState<Automation[]>([]);
@@ -10,6 +18,8 @@ export default function AutomationsPanel() {
   const [prompt, setPrompt] = useState("");
   const [interval, setInterval] = useState("1440");
   const [msg, setMsg] = useState("");
+  const [running, setRunning] = useState<string | null>(null);
+  const [output, setOutput] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -42,20 +52,51 @@ export default function AutomationsPanel() {
     setName(""); setPrompt("");
     await persist([...items, item]);
   }
+  async function remove(i: number) {
+    await persist(items.filter((_, j) => j !== i));
+  }
+  async function toggle(i: number) {
+    await persist(items.map((x, j) => (j === i ? { ...x, enabled: !x.enabled } : x)));
+  }
+  async function runNow(item: Automation, i: number) {
+    setRunning(item.name); setOutput("");
+    try {
+      const { session } = await api.createSession();
+      const sid = session.id;
+      // Title the run session like the scheduler does.
+      await api.renameSession(sid, `Automation: ${item.name}`).catch(() => {});
+      let text = "";
+      const onEvent = (e: AgentEvent) => {
+        if (e.type === "text_delta") { text += e.text; setOutput(text.slice(-4000)); }
+        else if (e.type === "error") setOutput(`error: ${e.message}`);
+      };
+      await streamChat(sid, item.prompt, onEvent, undefined);
+      const next = items.map((x, j) => (j === i ? { ...x, last_run_at: Date.now(), enabled: x.enabled } : x));
+      await persist(next);
+      setMsg(`Ran "${item.name}" now (session saved in the task list)`);
+    } catch (e: any) {
+      setMsg(String(e?.message ?? e));
+    }
+    setRunning(null);
+  }
   return (
     <section className="panel">
       <h2>Automations</h2>
       <p className="muted">
-        Recurring agent tasks as in the original. Definitions are stored locally in this build — a
-        background scheduler is not included yet, so automations do not run automatically. Create
-        one to keep the definition with your workspace settings.
+        Recurring agent tasks. The server scheduler checks every 20 seconds and runs each enabled
+        automation as a real agent turn in a fresh titled session once its interval elapses
+        (<span className="mono">last_run_at</span> is stamped before each run).
       </p>
       {items.map((a, i) => (
-        <div key={`${a.name}-${i}`} className="tool-row">
-          <span>{a.name} · every {a.interval_minutes}m {a.enabled ? "· on" : "· off"}</span>
+        <div key={`${a.name}-${i}`} className="tool-row autom-row">
           <span>
-            <button onClick={() => void persist(items.map((x, j) => (j === i ? { ...x, enabled: !x.enabled } : x)))}>{a.enabled ? "disable" : "enable"}</button>{" "}
-            <button onClick={() => void persist(items.filter((_, j) => j !== i))}>remove</button>
+            {a.name} · every {a.interval_minutes}m {a.enabled ? "· on" : "· off"}
+            <small className="muted block">{a.last_run_at ? `last run ${relTime(a.last_run_at)}` : "never run"}</small>
+          </span>
+          <span>
+            <button disabled={running === a.name} onClick={() => void runNow(a, i)}>{running === a.name ? "running…" : "run now"}</button>{" "}
+            <button onClick={() => void toggle(i)}>{a.enabled ? "disable" : "enable"}</button>{" "}
+            <button onClick={() => void remove(i)}>remove</button>
           </span>
         </div>
       ))}
@@ -65,7 +106,7 @@ export default function AutomationsPanel() {
       <label>Interval (minutes)<input value={interval} onChange={(e) => setInterval(e.target.value)} inputMode="numeric" /></label>
       <div className="term-actions"><Button size="sm" disabled={!prompt.trim()} onClick={() => void add()}>Add automation</Button></div>
       {msg && <p className="muted">{msg}</p>}
-      <p className="muted">To run a prompt now, start a task in the composer — automations here never send prompts on a timer in this build.</p>
+      {output && <pre className="tool-out autom-out">{output}</pre>}
     </section>
   );
 }

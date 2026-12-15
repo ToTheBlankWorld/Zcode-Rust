@@ -611,3 +611,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .cu-inline { display: inline-flex; gap: 8px; align-items: center; }
 .cu-inline .settings-input { flex: 1; min-width: 220px; }
 .file-preview-img { display: block; max-width: 100%; margin: 10px; border-radius: 8px; border: 1px solid var(--border); }
+.autom-row { align-items: flex-start; }
+.autom-out { max-height: 260px; }

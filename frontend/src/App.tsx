@@ -225,7 +225,7 @@ export default function App() {
   const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
   const [termOpen, setTermOpen] = useState(false);
   const [termHeight, setTermHeight] = useState(() => Number(localStorage.getItem("zcode-term-height") ?? 240));
-  const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-known-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
+  const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-explicit-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
   const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
@@ -233,58 +233,6 @@ export default function App() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    const all = [workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean).map(normWs);
-    const byLower = new Map<string, string>();
-    for (const w of [...all, ...knownWorkspaces.map(normWs)]) {
-      const key = w.toLowerCase();
-      if (!byLower.has(key)) byLower.set(key, w);
-    }
-    const merged = [...byLower.values()];
-    if (JSON.stringify(merged) !== JSON.stringify(knownWorkspaces)) {
-      setKnownWorkspaces(merged);
-      try { localStorage.setItem("zcode-known-workspaces", JSON.stringify(merged)); } catch { /* ignore */ }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessions, workspacePath]);
-  useEffect(() => {
-    void (async () => {
-      try {
-        const r = await api.execTool("list_dir", { path: ".zcode/commands" });
-        const entries: string[] = (r.result?.entries ?? []) as string[];
-        setCustomCommands(entries.filter((e) => e.endsWith(".md")).map((e) => e.replace(/\.md$/, "")));
-      } catch { /* no custom commands */ }
-    })();
-  }, []);
-  useEffect(() => {
-    const onIface = () => setOfficeMode(localStorage.getItem("zcode-interface-mode") === "office");
-    const onCu = () => setCuEnabled(localStorage.getItem("zcode-cu-enabled") === "1");
-    window.addEventListener("zcode-iface-mode", onIface);
-    window.addEventListener("zcode-cu-changed", onCu);
-    return () => { window.removeEventListener("zcode-iface-mode", onIface); window.removeEventListener("zcode-cu-changed", onCu); };
-  }, []);
-  useEffect(() => {
-    if (!busy && queue.length > 0) {
-      const [next, ...rest] = queue;
-      setQueue(rest);
-      void send(next);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy]);
-  useEffect(() => {
-    if (!mention) return;
-    const q = mention.q;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const r = await api.execTool("glob", { pattern: q ? `*${q}*` : "*" });
-          const matches: string[] = ((r.result?.matches ?? []) as string[]).slice(0, 8);
-          setMention((cur) => (cur && cur.q === q ? { ...cur, items: matches, idx: 0 } : cur));
-        } catch { /* keep menu empty */ }
-      })();
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [mention?.q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
@@ -597,6 +545,12 @@ export default function App() {
       const path = window.prompt("Workspace path", workspacePath);
       if (!path) return;
       v = path;
+    }
+    const norm = normWs(v);
+    if (norm && !knownWorkspaces.some((x) => x.toLowerCase() === norm.toLowerCase())) {
+      const next = [...knownWorkspaces.map(normWs), norm];
+      setKnownWorkspaces(next);
+      try { localStorage.setItem("zcode-explicit-workspaces", JSON.stringify(next)); } catch { /* ignore */ }
     }
     setWorkspacePath(v);
     await api.saveSettings({ workspace_override: v }).catch(() => {});

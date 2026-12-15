@@ -19,6 +19,7 @@ export {
   ChevronRight as IconChevronRight,
   ChevronDown as IconChevronDown,
   GitBranch as IconGit,
+  ClipboardList as IconPlan,
   PanelRight as IconPanel,
   Wrench as IconWrench,
   Sparkles as IconSparkle,

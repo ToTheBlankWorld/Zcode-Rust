@@ -10,7 +10,7 @@ import GitPanel from "./GitPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -97,6 +97,7 @@ export default function App() {
   const [model, setModel] = useState("mock-1");
   const [baseUrl, setBaseUrl] = useState("");
   const [permissionMode, setPermissionMode] = useState("ask");
+  const [planMode, setPlanMode] = useState(false);
   const [workspacePath, setWorkspacePath] = useState("");
   const [usage, setUsage] = useState({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
   const [toolArg, setToolArg] = useState("{}");
@@ -245,7 +246,7 @@ export default function App() {
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
-    try { await streamChat(sid, text, onEvent, ac.signal, model); }
+    try { await streamChat(sid, text, onEvent, ac.signal, model, planMode); }
     catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
     setBusy(false); void refreshSessions();
   }
@@ -447,6 +448,7 @@ export default function App() {
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
             <div className="composer-row">
               <button type="button" className="icon-btn" title="Browse files" onClick={() => openPane("files")}><IconPlus /></button>
+              <Tip label="Plan mode — read-only investigation, no edits"><Button variant={planMode ? "primary" : "ghost"} size="sm" className="plan-toggle" aria-pressed={planMode} onClick={() => { setPlanMode((v) => !v); pushToast(planMode ? "Plan mode off" : "Plan mode on — read-only, plan only"); }}><IconPlan /> Plan</Button></Tip>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="perm-trigger" aria-label="Permission mode">

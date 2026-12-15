@@ -146,6 +146,8 @@ impl AppState {
 pub struct ChatBody {
     pub text: String,
     #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
@@ -356,6 +358,9 @@ async fn chat_sse(
         session.model = st.effective_config().model;
     }
     let mut runtime = st.runtime();
+    if body.plan_mode {
+        runtime.enable_plan_mode();
+    }
     let _ = runtime.refresh_mcp_tools().await;
     let cancel = CancelToken::new();
     st.cancels.lock().await.insert(id.clone(), cancel.clone());

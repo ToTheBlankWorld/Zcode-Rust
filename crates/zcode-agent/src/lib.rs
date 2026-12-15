@@ -29,6 +29,8 @@ pub struct AgentRuntime {
     pub mcp: Option<Arc<zcode_mcp::McpManager>>,
     pub extension_context: String,
     pub audit_sink: Option<Arc<dyn Fn(serde_json::Value) + Send + Sync>>,
+    pub plan_mode: bool,
+    pub workspace_instructions: String,
 }
 
 fn message_chars(m: &Message) -> usize {
@@ -113,6 +115,8 @@ impl AgentRuntime {
             mcp: None,
             extension_context: String::new(),
             audit_sink: None,
+            plan_mode: false,
+            workspace_instructions: String::new(),
         }
     }
     pub fn with_approver(mut self, approver: Arc<dyn Approver>) -> Self {
@@ -147,10 +151,27 @@ impl AgentRuntime {
         }
         (count, errors)
     }
+    /// Enter plan mode: read-only tools only, planning-focused prompt.
+    /// Mutating tools are removed from the registry entirely (not just
+    /// permission-denied), so the model cannot reach them this turn.
+    pub fn enable_plan_mode(&mut self) {
+        self.plan_mode = true;
+        self.config.permission_mode = zcode_core::PermissionMode::ReadOnly;
+        let mut filtered = ToolRegistry::new();
+        for name in ["read_file", "list_dir", "glob", "grep", "git"] {
+            if let Some(tool) = self.tools.get(name) {
+                filtered.register(tool);
+            }
+        }
+        self.tools = filtered;
+    }
     pub fn system_prompt(&self, workspace: &str) -> String {
-        format!("You are Zcode-Rust, a coding agent working in workspace: {workspace}\nUse the available tools to read and modify files, run commands, and inspect git state. Prefer small, verifiable edits. Never invent file contents; read files before editing them. When a tool result is provided, continue from it instead of repeating the call.{}", self.extension_context)
+        format!("You are Zcode-Rust, a coding agent working in workspace: {workspace}\nUse the available tools to read and modify files, run commands, and inspect git state. Prefer small, verifiable edits. Never invent file contents; read files before editing them. When a tool result is provided, continue from it instead of repeating the call.{}{}{}", self.workspace_instructions_text(), if self.plan_mode { "\nPLAN MODE: You are in plan mode. Investigate the workspace with read-only tools, then present a concise step-by-step plan (files to touch, approach, verification). Do not edit files or run mutating commands in this turn." } else { "" }, self.extension_context)
     }
     /// (Re)discover skills/plugins for a workspace and refresh the prompt context.
+    pub fn workspace_instructions_text(&self) -> String {
+        self.workspace_instructions.clone()
+    }
     pub fn refresh_extensions(
         &mut self,
         workspace: &str,
@@ -847,6 +868,42 @@ mod tests {
             matches!(result, Err(CoreError::Cancelled)),
             "got: {result:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn plan_mode_blocks_mutations_and_prompts_plan() {
+        use zcode_provider::{MockProvider, ScriptedResponse};
+        let dir = std::env::temp_dir().join(format!("zcode-plan-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AppConfig::new(dir.clone());
+        let provider = std::sync::Arc::new(MockProvider::with_script(vec![
+            ScriptedResponse::tool(ToolCall::new(
+                "write_file",
+                json!({"path": "nope.txt", "content": "x"}),
+            )),
+            ScriptedResponse::text("Plan: first inspect, then edit."),
+        ]));
+        let mut rt = AgentRuntime::new(cfg, provider, None);
+        rt.enable_plan_mode();
+        assert!(rt
+            .system_prompt(&dir.to_string_lossy())
+            .contains("PLAN MODE"));
+        assert!(
+            rt.tools.get("write_file").is_none(),
+            "mutating tools removed in plan mode"
+        );
+        assert!(rt.tools.get("read_file").is_some(), "read tools remain");
+        let mut sess = Session::new(dir.to_string_lossy().to_string(), "mock-1");
+        let (tx, _rx) = mpsc::channel::<AgentEvent>(64);
+        rt.run_turn(&mut sess, "fix the bug", CancelToken::new(), tx)
+            .await
+            .unwrap();
+        assert!(!dir.join("nope.txt").exists());
+        assert!(sess
+            .messages
+            .iter()
+            .any(|m| m.role == zcode_core::Role::Tool && m.content.contains("unknown tool")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

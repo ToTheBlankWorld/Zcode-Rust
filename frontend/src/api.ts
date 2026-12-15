@@ -55,9 +55,9 @@ export const api = {
 };
 
 /** POST chat and stream SSE `agent` events line-by-line. */
-export async function streamChat(sessionId: string, text: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal, model?: string): Promise<void> {
+export async function streamChat(sessionId: string, text: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal, model?: string, planMode?: boolean): Promise<void> {
   const r = await fetch(`${API_BASE}/api/sessions/${sessionId}/chat`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, model }), signal,
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, model, plan_mode: planMode ?? false }), signal,
   });
   if (!r.ok || !r.body) throw new Error(`chat failed: ${r.status} ${await r.text().catch(() => "")}`);
   const reader = r.body.getReader();

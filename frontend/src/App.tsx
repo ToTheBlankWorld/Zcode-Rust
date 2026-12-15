@@ -12,7 +12,8 @@ import {
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
   IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare,
 } from "./icons";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import WindowControls, { headerDragStart, headerDragDoubleClick } from "./WindowControls";
+import SettingsView, { SLASH_COMMANDS, type SettingsPage } from "./SettingsView";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
@@ -139,40 +140,6 @@ function fmtDuration(ms: number): string {
 }
 
 
-const IN_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as any);
-function headerDragStart(e: React.MouseEvent) {
-  if (!IN_TAURI || e.button !== 0) return;
-  if ((e.target as HTMLElement).closest("button, a, input, textarea, select, [data-nodrag]")) return;
-  void getCurrentWindow().startDragging().catch(() => {});
-}
-function headerDragDoubleClick(e: React.MouseEvent) {
-  if (!IN_TAURI) return;
-  if ((e.target as HTMLElement).closest("button, a, input, textarea, select, [data-nodrag]")) return;
-  void getCurrentWindow().toggleMaximize().catch(() => {});
-}
-/** Original-style inline window controls (28px buttons in the header, close hover = destructive). */
-function WindowControls() {
-  const [live, setLive] = useState(false);
-  const [maximized, setMaximized] = useState(false);
-  useEffect(() => {
-    if (!IN_TAURI) return;
-    let alive = true;
-    const update = () => { void getCurrentWindow().isMaximized().then((m) => { if (alive) { setMaximized(m); setLive(true); } }).catch(() => {}); };
-    update();
-    window.addEventListener("resize", update);
-    return () => { alive = false; window.removeEventListener("resize", update); };
-  }, []);
-  if (!live) return null;
-  const win = () => getCurrentWindow();
-  return (
-    <span className="win-controls" data-nodrag onMouseDown={(e) => e.stopPropagation()}>
-      <button className="win-btn" aria-label="Minimize" title="Minimize" onClick={() => void win().minimize().catch(() => {})}><IconMinus /></button>
-      <button className="win-btn" aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => { void win().toggleMaximize().catch(() => {}); window.setTimeout(() => { void win().isMaximized().then(setMaximized).catch(() => {}); }, 80); }}>{maximized ? <IconCopy /> : <IconSquare />}</button>
-      <button className="win-btn win-close" aria-label="Close" title="Close" onClick={() => void win().close().catch(() => {})}><IconX /></button>
-    </span>
-  );
-}
-
 export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -212,6 +179,9 @@ export default function App() {
   const [liveModels, setLiveModels] = useState<string[]>([]);
   const [modelFilter, setModelFilter] = useState("");
   const [theme, setTheme] = useState(() => localStorage.getItem("zcode-theme") ?? "dark");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("models");
+  const openSettings = useCallback((page: SettingsPage) => { setSettingsPage(page); setSettingsOpen(true); }, []);
   const [hist, setHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
   const abortRef = useRef<AbortController | null>(null);
@@ -224,9 +194,19 @@ export default function App() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === "system" ? (mq.matches ? "light" : "dark") : theme;
+    };
+    apply();
     localStorage.setItem("zcode-theme", theme);
+    mq.addEventListener?.("change", apply);
+    return () => mq.removeEventListener?.("change", apply);
   }, [theme]);
+  useEffect(() => {
+    const fs = localStorage.getItem("zcode-ui-font-size");
+    if (fs) document.documentElement.style.setProperty("--ui-font-size", `${fs}px`);
+  }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
   // Keyboard shortcuts: Ctrl+N new task, Esc cancels a running turn.
@@ -234,6 +214,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "p")) { e.preventDefault(); setPaletteOpen((o) => !o); setPaletteQuery(""); setPaletteIdx(0); }
       if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); void newSession(); }
+      if (e.ctrlKey && e.key === ",") { e.preventDefault(); setSettingsPage("general"); setSettingsOpen(true); }
       if (e.key === "Escape" && abortRef.current) { void cancel(); }
     };
     window.addEventListener("keydown", onKey);
@@ -313,6 +294,7 @@ export default function App() {
         setModel(String(cfg.config?.model ?? "mock-1"));
         setBaseUrl(String(cfg.config?.base_url ?? ""));
         setPermissionMode(String(cfg.config?.permission_mode ?? "ask"));
+        try { const st0 = ((await api.settings()).settings ?? {}) as Record<string, any>; if (st0.default_plan_mode === true) setPlanMode(true); } catch { /* ignore */ }
         setWorkspacePath(String(cfg.config?.workspace ?? ""));
         setTools((await api.tools()).tools);
         try {
@@ -355,6 +337,23 @@ export default function App() {
 
   async function send() {
     const text = input.trim(); if (!text || busy) return;
+    if (text.startsWith("/")) {
+      const [rawCmd, ...rest] = text.slice(1).split(/\s+/);
+      const arg = rest.join(" ");
+      const cmd = (rawCmd ?? "").toLowerCase();
+      const local = (m: string) => setMessages((cur) => [...cur, { role: "assistant", content: m }]);
+      setInput("");
+      if (cmd === "help" || cmd === "") { local("Slash commands:\n" + SLASH_COMMANDS.map(([c, d]) => `- ${c} — ${d}`).join("\n")); return; }
+      if (cmd === "new") { void newSession(); return; }
+      if (cmd === "plan") { const on = arg === "off" ? false : arg === "on" ? true : !planMode; setPlanMode(on); pushToast(on ? "Plan mode on — read-only, plan only" : "Plan mode off"); return; }
+      if (cmd === "settings") { openSettings("models"); return; }
+      if (cmd === "files" || cmd === "terminal" || cmd === "git" || cmd === "tools" || cmd === "mcp" || cmd === "plugins") { setPaneTab(cmd); return; }
+      if (cmd === "theme") { if (arg === "dark" || arg === "light" || arg === "system") setTheme(arg); else setTheme(theme === "dark" ? "light" : "dark"); return; }
+      if (cmd === "model") { if (arg) { setModel(arg); pushToast(`Model: ${arg}`); } else pushToast(model); return; }
+      if (cmd === "clear") { setMessages([]); return; }
+      local(`Unknown command /${cmd}. Type /help for available commands.`);
+      return;
+    }
     setInput(""); setBusy(true);
     let sid = activeId;
     if (!sid) { const { session } = await api.createSession(model); sid = session.id; setActiveId(sid); }
@@ -460,7 +459,7 @@ export default function App() {
       { id: "mcp", label: "Open MCP servers", icon: <IconBlocks />, run: () => setPaneTab("mcp") },
       { id: "plugins", label: "Open Plugins & skills", icon: <IconKey />, run: () => setPaneTab("plugins") },
       { id: "git", label: "Open Git changes", icon: <IconGit />, run: () => setPaneTab("git") },
-      { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => setPaneTab("settings") },
+      { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => openSettings("general") },
       { id: "updates", label: "Check for updates", icon: <IconRefresh />, run: () => setPaneTab("updates") },
       { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? <IconSun /> : <IconMoon />, run: () => setTheme(theme === "dark" ? "light" : "dark") },
       ...sessions.map((s) => ({ id: `sess-${s.id}`, label: s.title, hint: baseName(s.workspace), icon: <IconFolder />, run: () => void loadSession(s.id) })),
@@ -498,8 +497,8 @@ export default function App() {
   const grouped = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     const now = Date.now();
-    const list = sessions.filter((s) => (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q))
-      && (timeFilter === "all" || (timeFilter === "today" ? now - s.updated_at < 86_400_000 : now - s.updated_at < 7 * 86_400_000)));
+    const list = sessions.filter((s) => (!s.archived && (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q))
+      && (timeFilter === "all" || (timeFilter === "today" ? now - s.updated_at < 86_400_000 : now - s.updated_at < 7 * 86_400_000))));
     const map = new Map<string, SessionSummary[]>();
     for (const s of list) {
       const key = s.workspace || "—";
@@ -512,6 +511,24 @@ export default function App() {
   const empty = messages.length === 0 && pendingApprovals.length === 0;
 
   const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
+
+  if (settingsOpen) {
+    return (
+      <TooltipProvider>
+        <SettingsView
+          initialPage={settingsPage}
+          onBack={() => setSettingsOpen(false)}
+          theme={theme}
+          onThemeChange={setTheme}
+          workspacePath={workspacePath}
+          onWorkspaceChange={(path) => void changeWorkspace(path)}
+          model={model}
+          onModelChange={setModel}
+          pushToast={pushToast}
+        />
+      </TooltipProvider>
+    );
+  }
 
   return (
     <TooltipProvider>
@@ -582,7 +599,7 @@ export default function App() {
           <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
           <span className="status-text">{online ? "Local workspace" : "Offline"}</span>
           <span className="spacer" />
-          <Tip label="Settings"><button className={`icon-btn ${paneTab === "settings" ? "active" : ""}`} aria-label="Settings" onClick={() => openPane("settings")}><IconGear /></button></Tip>
+          <Tip label="Settings (Ctrl+,)"><button className={`icon-btn ${settingsOpen ? "active" : ""}`} aria-label="Settings" onClick={() => openSettings("general")}><IconGear /></button></Tip>
         </div>
       </aside>
 
@@ -747,7 +764,7 @@ export default function App() {
                         <DropdownMenuItem key={m} checked={model === m} onSelect={() => setModel(m)}>{m}</DropdownMenuItem>
                       ))}
                   </div>
-                  <DropdownMenuItem onSelect={() => setPaneTab("settings")}>Manage in Settings…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => openSettings("models")}>Manage in Settings…</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
               {usage.total_tokens > 0 && <span className="muted usage">{usage.total_tokens} tok</span>}

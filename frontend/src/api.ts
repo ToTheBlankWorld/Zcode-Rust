@@ -1,4 +1,4 @@
-export interface SessionSummary { id: string; title: string; workspace: string; model: string; updated_at: number; message_count: number; }
+export interface SessionSummary { id: string; title: string; workspace: string; model: string; updated_at: number; message_count: number; archived?: boolean; }
 export interface Session { id: string; title: string; workspace: string; model: string; messages: any[]; }
 export interface ToolSpec { name: string; description: string; parameters: any; }
 export type AgentEvent =
@@ -44,6 +44,7 @@ export const api = {
   getSession: (id: string) => req<{ session: Session }>(`/api/sessions/${id}`),
   deleteSession: (id: string) => req<any>(`/api/sessions/${id}`, { method: "DELETE" }),
   renameSession: (id: string, title: string) => req<any>(`/api/sessions/${id}`, { method: "PUT", body: JSON.stringify({ title }) }),
+  archiveSession: (id: string, archived: boolean) => req<any>(`/api/sessions/${id}/archive`, { method: "POST", body: JSON.stringify({ archived }) }),
   tools: () => req<{ tools: ToolSpec[] }>("/api/tools"),
   config: () => req<any>("/api/config"),
   settings: () => req<{ settings: Record<string, any> }>("/api/settings"),

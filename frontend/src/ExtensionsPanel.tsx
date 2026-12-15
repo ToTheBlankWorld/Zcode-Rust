@@ -7,7 +7,7 @@ async function req(path: string, init?: RequestInit): Promise<any> {
   return r.json();
 }
 
-export default function ExtensionsPanel() {
+export default function ExtensionsPanel({ section = "all" }: { section?: "all" | "plugins" | "skills" }) {
   const [ext, setExt] = useState<any>(null);
   const [msg, setMsg] = useState("");
 
@@ -28,16 +28,18 @@ export default function ExtensionsPanel() {
   }
 
   if (!ext) return null;
+  const plugins = section === "skills" ? [] : (ext.plugins ?? []);
+  const skills = section === "plugins" ? [] : (ext.skills ?? []);
   return (
     <section className="panel">
-      <h2>Plugins &amp; skills</h2>
-      {(ext.plugins ?? []).map((p: any) => (
+      <h2>{section === "plugins" ? "Plugins" : section === "skills" ? "Skills" : "Plugins & skills"}</h2>
+      {plugins.map((p: any) => (
         <div key={`p-${p.name}`} className="tool-row">
           <span>plugin {p.name} {p.enabled ? "· on" : "· off"}</span>
           <button onClick={() => void toggle("plugin", p.name, p.enabled)}>{p.enabled ? "disable" : "enable"}</button>
         </div>
       ))}
-      {(ext.skills ?? []).map((s: any) => (
+      {skills.map((s: any) => (
         <div key={`s-${s.name}`} className="tool-row">
           <span>skill {s.name} {s.enabled ? "· on" : "· off"}</span>
           <span>
@@ -46,7 +48,7 @@ export default function ExtensionsPanel() {
           </span>
         </div>
       ))}
-      {(ext.plugins ?? []).length === 0 && (ext.skills ?? []).length === 0 && (
+      {plugins.length === 0 && skills.length === 0 && (
         <p className="muted">None discovered. Add <code>.zcode/plugins/&lt;id&gt;/plugin.json</code> or <code>.zcode/skills/&lt;name&gt;/SKILL.md</code> to the workspace.</p>
       )}
       {(ext.diagnostics ?? []).map((d: string, i: number) => <p key={i} className="muted">⚠ {d}</p>)}

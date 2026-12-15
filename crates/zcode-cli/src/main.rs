@@ -78,17 +78,67 @@ enum ProviderAction {
     Doctor,
 }
 
+/// Overlay the desktop's active provider profile (stored in the SQLite
+/// settings) onto a file/env-derived config, mirroring the server's
+/// effective_config resolution. Returns the profile name when applied.
+fn effective_cfg_with_profile(cfg: &AppConfig) -> (AppConfig, Option<String>) {
+    let mut out = cfg.clone();
+    let Ok(store) = Store::open(&cfg.db_path()) else {
+        return (out, None);
+    };
+    let Ok(Some(active)) = store.get_setting("active_profile") else {
+        return (out, None);
+    };
+    let Some(id) = active.as_str() else {
+        return (out, None);
+    };
+    let Ok(Some(profiles)) = store.get_setting("provider_profiles") else {
+        return (out, None);
+    };
+    let Some(p) = profiles.as_array().and_then(|arr| {
+        arr.iter()
+            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(id))
+    }) else {
+        return (out, None);
+    };
+    if let Some(kind) = p.get("kind").and_then(|v| v.as_str()) {
+        out.provider = ProviderKind::parse_kind(kind);
+        out.api_key_env = match out.provider {
+            ProviderKind::Anthropic => "ANTHROPIC_API_KEY".into(),
+            _ => "OPENAI_API_KEY".into(),
+        };
+    }
+    if let Some(model) = p.get("model").and_then(|v| v.as_str()) {
+        out.model = model.to_string();
+    }
+    if let Some(base) = p.get("base_url").and_then(|v| v.as_str()) {
+        out.base_url = base.to_string();
+    }
+    (
+        out,
+        p.get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+    )
+}
+
 async fn provider_doctor(cfg: &AppConfig) {
     use zcode_provider::credentials::{provider_user, CredentialStore, KeyringCredentialStore};
+    let (cfg_owned, profile_name) = effective_cfg_with_profile(cfg);
+    let cfg = &cfg_owned;
     println!("provider doctor");
     println!(
-        "  active provider : {:?} (model {}, base_url {})",
+        "  active provider : {:?} (model {}, base_url {}){}",
         cfg.provider,
         cfg.model,
         if cfg.base_url.is_empty() {
             cfg.provider.default_base_url()
         } else {
             &cfg.base_url
+        },
+        match &profile_name {
+            Some(n) => format!(" [via active desktop profile \"{n}\"]"),
+            None => String::new(),
         }
     );
     for kind in [
@@ -346,23 +396,28 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Some(Cmd::Doctor) => {
+            let (eff, profile_name) = effective_cfg_with_profile(&cfg);
             println!("workspace: {}", cfg.workspace.display());
             println!("data_dir:  {}", cfg.data_dir.display());
             println!("db:        {}", cfg.db_path().display());
             println!(
-                "provider:  {:?} model={} base_url={}",
-                cfg.provider,
-                cfg.model,
-                if cfg.base_url.is_empty() {
-                    cfg.provider.default_base_url()
+                "provider:  {:?} model={} base_url={}{}",
+                eff.provider,
+                eff.model,
+                if eff.base_url.is_empty() {
+                    eff.provider.default_base_url()
                 } else {
-                    &cfg.base_url
+                    &eff.base_url
+                },
+                match &profile_name {
+                    Some(n) => format!(" (from active desktop profile \"{n}\")"),
+                    None => String::new(),
                 }
             );
             println!(
                 "api_key:   environment var {} {}",
-                cfg.api_key_env,
-                if cfg.api_key().is_some() {
+                eff.api_key_env,
+                if eff.api_key().is_some() {
                     "present"
                 } else {
                     "not set"
@@ -372,7 +427,7 @@ async fn main() -> anyhow::Result<()> {
                 use zcode_provider::credentials::{
                     provider_user, CredentialStore, KeyringCredentialStore,
                 };
-                let in_keyring = provider_user(cfg.provider)
+                let in_keyring = provider_user(eff.provider)
                     .map(|u| {
                         KeyringCredentialStore::default()
                             .get(u)
@@ -381,7 +436,7 @@ async fn main() -> anyhow::Result<()> {
                             .is_some()
                     })
                     .unwrap_or(false);
-                println!("credentials: env={} os-keyring={} (env overrides keyring; keys never stored in config/SQLite)", cfg.api_key().is_some(), in_keyring);
+                println!("credentials: env={} os-keyring={} (env overrides keyring; keys never stored in config/SQLite)", eff.api_key().is_some(), in_keyring);
             }
             println!("mode:      {:?}", cfg.permission_mode);
         }

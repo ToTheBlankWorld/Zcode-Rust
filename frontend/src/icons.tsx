@@ -63,4 +63,5 @@ export {
   Presentation as IconPresentation,
   CalendarCheck as IconCalendarCheck,
   Info as IconInfo,
+  Brush as IconBrush,
 } from "lucide-react";

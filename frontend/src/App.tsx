@@ -11,12 +11,13 @@ const FileExplorer = lazy(() => import("./FileExplorer"));
 const GitPanel = lazy(() => import("./GitPanel"));
 const BrowserPanel = lazy(() => import("./BrowserPanel"));
 const AutomationsPanel = lazy(() => import("./AutomationsPanel"));
+const WhiteboardPanel = lazy(() => import("./WhiteboardPanel"));
 import UpdatePanel from "./UpdatePanel";
 import OnboardingTour from "./OnboardingTour";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey, IconDevice,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend, IconInfo,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer, IconMic, IconShield, IconThumbsUp, IconThumbsDown, IconBug, IconPresentation, IconCalendarCheck,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer, IconMic, IconShield, IconThumbsUp, IconThumbsDown, IconBug, IconPresentation, IconCalendarCheck, IconBrush,
 } from "./icons";
 import WindowControls, { headerDragStart, headerDragDoubleClick } from "./WindowControls";
 import type { SettingsPage } from "./SettingsView";
@@ -42,12 +43,13 @@ const SLASH_SECTION_EMPTY: Record<string, string> = {
   Skills: "No matching skills",
   Agents: "No matching agents",
 };
-type MentionCat = "Files" | "Skills" | "Agents" | "Plugins" | "Sessions";
+type MentionCat = "Files" | "Skills" | "Agents" | "Plugins" | "Whiteboards" | "Sessions";
 const MENTION_CATS: { id: MentionCat; desc: string; empty: string }[] = [
   { id: "Files", desc: "Search workspace files and insert a reference", empty: "No matching files" },
   { id: "Skills", desc: "Insert a skill's instructions into the prompt", empty: "No matching skills" },
   { id: "Agents", desc: "Prompt as a built-in subagent", empty: "No matching agents" },
   { id: "Plugins", desc: "Reference a plugin and its tools", empty: "No plugins available to reference" },
+  { id: "Whiteboards", desc: "Insert a whiteboard sketch reference", empty: "No matching whiteboards" },
   { id: "Sessions", desc: "Type to search recent sessions", empty: "No recent sessions match" },
 ];
 const AGENT_INSTRUCTIONS: Record<string, string> = {
@@ -109,7 +111,7 @@ function renderRich(text: string): React.ReactNode {
   });
   return <div className="rich">{blocks}</div>;
 }
-type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | "git" | "browser" | "automations" | null;
+type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | "git" | "browser" | "automations" | "whiteboard" | null;
 
 function relTime(ts: number): string {
   const d = Date.now() - ts;
@@ -256,11 +258,13 @@ export default function App() {
   const [slashMenu, setSlashMenu] = useState<{ items: SlashItem[]; idx: number; query: string } | null>(null);
   const [slashSkills, setSlashSkills] = useState<{ name: string; desc: string }[]>([]);
   const [slashPlugins, setSlashPlugins] = useState<{ name: string; desc: string; tools: string[]; hooks: string[]; caps: string[] }[]>([]);
+  const [mentionBoards, setMentionBoards] = useState<{ name: string; strokes: number; points: number }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [officeMode, setOfficeMode] = useState(() => localStorage.getItem("zcode-interface-mode") === "office");
   const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
-  const [termOpen, setTermOpen] = useState(false);
+  const [termOpen, setTermOpen] = useState(() => localStorage.getItem("zcode-term-open") === "1");
+  useEffect(() => { localStorage.setItem("zcode-term-open", termOpen ? "1" : "0"); }, [termOpen]);
   const [fullView, setFullView] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -542,6 +546,10 @@ export default function App() {
             caps: (Array.isArray(p.permissions) ? p.permissions : []).map(String),
           })));
         } catch { /* ignore */ }
+        try {
+          const wb = await (await fetch(`${API_BASE}/api/whiteboards`)).json();
+          if (Array.isArray(wb.boards)) setMentionBoards(wb.boards.map((b: any) => ({ name: String(b.name), strokes: Number(b.strokes ?? 0), points: Number(b.points ?? 0) })));
+        } catch { /* ignore */ }
         await refreshSessions();
         const list = (await api.sessions()).sessions;
         if (list[0]) await loadSession(list[0].id);
@@ -692,6 +700,28 @@ export default function App() {
           sentText += `\n\n--- ${bits.join("\n")} ---`;
         }
       }
+      for (const m of text.matchAll(/@whiteboard:([A-Za-z0-9._-]+)/g)) {
+        try {
+          const r = await fetch(`${API_BASE}/api/whiteboards/${encodeURIComponent(m[1])}`);
+          if (r.ok) {
+            const doc = await r.json();
+            const strokes: unknown[] = Array.isArray(doc.strokes) ? doc.strokes : [];
+            let points = 0;
+            let minX = 1, minY = 1, maxX = 0, maxY = 0;
+            for (const s of strokes) {
+              if (!Array.isArray(s)) continue;
+              for (const p of s) {
+                if (Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number") {
+                  points++;
+                  minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+                  minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+                }
+              }
+            }
+            sentText += `\n\n--- Whiteboard ${m[1]} ---\n${strokes.length} strokes, ${points} points, bounds x:[${minX.toFixed(2)}..${maxX.toFixed(2)}] y:[${minY.toFixed(2)}..${maxY.toFixed(2)}] (normalized 0..1)`;
+          }
+        } catch { /* unknown board: ignore */ }
+      }
       for (const m of text.matchAll(/@session:([0-9a-fA-F-]{8,})/g)) {
         try {
           const { session } = await api.getSession(m[1]);
@@ -701,7 +731,7 @@ export default function App() {
           if (lines.length) sentText += `\n\n--- Context from session "${session.title}" ---\n${lines.join("\n").slice(0, 8000)}`;
         } catch { /* unknown session: ignore */ }
       }
-      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|plugin|session):/.test(p)))];
+      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|plugin|whiteboard|session):/.test(p)))];
       for (const p of paths) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(p)) {
           sentText += `\n\n[Attached image: @${p}]`;
@@ -827,6 +857,7 @@ export default function App() {
       { id: "plugins", label: "Open Plugins & skills", icon: <IconKey />, run: () => setPaneTab("plugins") },
       { id: "git", label: "Open Git changes", icon: <IconGit />, run: () => setPaneTab("git") },
       { id: "browser", label: "Open Browser", icon: <IconGlobe />, run: () => setPaneTab("browser") },
+      { id: "whiteboard", label: "Open Whiteboard", icon: <IconBrush />, run: () => setPaneTab("whiteboard") },
       { id: "automations", label: "Open Automations", icon: <IconTimer />, run: () => setPaneTab("automations") },
       { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => openSettings("general") },
       { id: "tour", label: "Welcome tour", hint: "Ctrl+Shift+O", icon: <IconSparkle />, run: () => setTourOpen(true) },
@@ -910,6 +941,7 @@ export default function App() {
     mention.cat === "Skills" ? slashSkills.filter((s) => !mention.q || s.name.toLowerCase().includes(mention.q.toLowerCase()) || s.desc.toLowerCase().includes(mention.q.toLowerCase())).map((s) => ({ label: s.name, insert: `@skill:${s.name}`, desc: s.desc })) :
     mention.cat === "Agents" ? SLASH_AGENTS.filter((a) => !mention.q || a.name.toLowerCase().includes(mention.q.toLowerCase())).map((a) => ({ label: a.name, insert: `@agent:${a.name}`, desc: a.desc })) :
     mention.cat === "Plugins" ? slashPlugins.filter((p) => !mention.q || p.name.toLowerCase().includes(mention.q.toLowerCase()) || p.desc.toLowerCase().includes(mention.q.toLowerCase())).map((p) => ({ label: p.name, insert: `@plugin:${p.name}`, desc: p.desc })) :
+    mention.cat === "Whiteboards" ? mentionBoards.filter((b) => !mention.q || b.name.toLowerCase().includes(mention.q.toLowerCase())).map((b) => ({ label: b.name, insert: `@whiteboard:${b.name}`, desc: `${b.strokes} strokes` })) :
     sessions.filter((s) => !s.archived && (!mention.q || s.title.toLowerCase().includes(mention.q.toLowerCase()) || s.workspace.toLowerCase().includes(mention.q.toLowerCase()))).slice(0, 8).map((s) => ({ label: s.title, insert: `@session:${s.id}`, desc: `${baseName(s.workspace)} · ${relTime(s.updated_at)}` }));
 
   const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
@@ -1339,7 +1371,7 @@ export default function App() {
                         </button>
                       ))}
                     </div>
-                    <div className="slash-foot"><IconInfo /> <span>Type to search files, skills, agents, or conversations</span></div>
+                    <div className="slash-foot"><IconInfo /> <span>Type to search files, skills, agents, plugins, or conversations</span></div>
                   </>
                 ) : (
                   <>
@@ -1492,6 +1524,7 @@ export default function App() {
                 <TabsTrigger value="updates"><IconRefresh />Updates</TabsTrigger>
                 <TabsTrigger value="git"><IconGit />Git</TabsTrigger>
                 <TabsTrigger value="browser"><IconGlobe />Browser</TabsTrigger>
+                <TabsTrigger value="whiteboard"><IconBrush />Board</TabsTrigger>
                 <TabsTrigger value="automations"><IconTimer />Automations</TabsTrigger>
               </TabsList>
               <Tip label="Close panel"><button className="icon-btn" onClick={() => setPaneTab(null)} aria-label="Close panel"><IconX /></button></Tip>
@@ -1506,6 +1539,7 @@ export default function App() {
               <TabsContent value="git"><Suspense fallback={null}><GitPanel /></Suspense></TabsContent>
               <TabsContent value="browser"><Suspense fallback={null}><BrowserPanel /></Suspense></TabsContent>
               <TabsContent value="automations"><Suspense fallback={null}><AutomationsPanel /></Suspense></TabsContent>
+              <TabsContent value="whiteboard"><Suspense fallback={null}><WhiteboardPanel /></Suspense></TabsContent>
               <TabsContent value="tools">
                 <section>
                   <h3>Tools</h3>

@@ -2635,6 +2635,185 @@ async fn delete_extension_dir(
         .into_response()
 }
 
+// ----- Whiteboards: named stroke sketches stored under <ws>/.zcode/whiteboards -----
+
+fn whiteboard_dir(ws: &std::path::Path) -> std::path::PathBuf {
+    ws.join(".zcode").join("whiteboards")
+}
+
+fn valid_board_name(name: &str) -> bool {
+    valid_plugin_name(name) && !name.to_ascii_lowercase().ends_with(".json")
+}
+
+fn board_counts(v: &Value) -> (usize, usize) {
+    let Some(strokes) = v.get("strokes").and_then(|s| s.as_array()) else {
+        return (0, 0);
+    };
+    let points: usize = strokes
+        .iter()
+        .map(|s| s.as_array().map(|a| a.len()).unwrap_or(0))
+        .sum();
+    (strokes.len(), points)
+}
+
+async fn list_whiteboards(State(st): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let dir = whiteboard_dir(&st.effective_config().workspace);
+    let mut boards = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.extension().map(|e| e != "json").unwrap_or(true) {
+                continue;
+            }
+            let Some(name) = path.file_stem().map(|s| s.to_string_lossy().to_string()) else {
+                continue;
+            };
+            let (strokes, points) = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .map(|v| board_counts(&v))
+                .unwrap_or((0, 0));
+            let updated_at = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            boards.push(json!({"name": name, "strokes": strokes, "points": points, "updated_at": updated_at}));
+        }
+    }
+    boards.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Json(json!({"boards": boards})).into_response()
+}
+
+async fn get_whiteboard(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if !valid_board_name(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid board name"})),
+        )
+            .into_response();
+    }
+    let path = whiteboard_dir(&st.effective_config().workspace).join(format!("{name}.json"));
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+                .into_response(),
+        },
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("whiteboard '{name}' not found")})),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WhiteboardSaveBody {
+    pub name: String,
+    pub strokes: Value,
+}
+
+async fn save_whiteboard(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<WhiteboardSaveBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if !valid_board_name(&body.name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid board name"})),
+        )
+            .into_response();
+    }
+    let strokes_ok = body
+        .strokes
+        .as_array()
+        .map(|arr| {
+            arr.iter().all(|s| {
+                s.as_array()
+                    .map(|pts| {
+                        pts.iter().all(|p| {
+                            p.as_array()
+                                .map(|pair| pair.len() == 2 && pair.iter().all(|n| n.is_number()))
+                                .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    if !strokes_ok {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "strokes must be an array of [x, y] point arrays"})),
+        )
+            .into_response();
+    }
+    let dir = whiteboard_dir(&st.effective_config().workspace);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let doc = json!({"name": body.name, "strokes": body.strokes, "updated_at": now});
+    let path = dir.join(format!("{}.json", body.name));
+    match std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap_or_default()) {
+        Ok(()) => Json(json!({"saved": body.name, "strokes": doc["strokes"].as_array().map(|a| a.len()).unwrap_or(0)})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+async fn delete_whiteboard(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    if !valid_board_name(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid board name"})),
+        )
+            .into_response();
+    }
+    let path = whiteboard_dir(&st.effective_config().workspace).join(format!("{name}.json"));
+    match std::fs::remove_file(&path) {
+        Ok(()) => Json(json!({"deleted": name})).into_response(),
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("whiteboard '{name}' not found")})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -2699,6 +2878,14 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/mcp/discover", get(discover_mcp))
         .route("/api/extensions", get(list_extensions))
         .route("/api/extensions/toggle", post(toggle_extension))
+        .route(
+            "/api/whiteboards",
+            get(list_whiteboards).post(save_whiteboard),
+        )
+        .route(
+            "/api/whiteboards/:name",
+            get(get_whiteboard).delete(delete_whiteboard),
+        )
         .route("/api/extensions/skills/:name", get(get_skill_content))
         .route("/api/profiles", get(list_profiles).post(create_profile))
         .route("/api/profiles/:id", axum::routing::delete(delete_profile))
@@ -3193,6 +3380,63 @@ mod tests {
         assert_eq!(e2["duplicate"], true);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[tokio::test]
+    async fn whiteboard_roundtrip() {
+        let (base, dir) = spawn_test_server("whiteboards").await;
+        let client = reqwest::Client::new();
+        let saved: Value = client
+            .post(format!("{base}/api/whiteboards"))
+            .json(&json!({"name": "sketch1", "strokes": [[[0.1, 0.2], [0.3, 0.4]], [[0.5, 0.5]]]}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(saved["saved"], "sketch1");
+        assert_eq!(saved["strokes"], 2);
+        let list: Value = client
+            .get(format!("{base}/api/whiteboards"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list["boards"][0]["name"], "sketch1");
+        assert_eq!(list["boards"][0]["strokes"], 2);
+        assert_eq!(list["boards"][0]["points"], 3);
+        let one: Value = client
+            .get(format!("{base}/api/whiteboards/sketch1"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(one["strokes"].as_array().unwrap().len(), 2);
+        let bad = client
+            .post(format!("{base}/api/whiteboards"))
+            .json(&json!({"name": "../evil", "strokes": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status().as_u16(), 400);
+        let del = client
+            .delete(format!("{base}/api/whiteboards/sketch1"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del.status().as_u16(), 200);
+        let gone = client
+            .get(format!("{base}/api/whiteboards/sketch1"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gone.status().as_u16(), 404);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

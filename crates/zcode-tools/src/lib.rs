@@ -1294,11 +1294,25 @@ fn key_token(name: &str) -> Result<String> {
         return Err(CoreError::InvalidInput("key must not be empty".into()));
     }
     if raw.contains('+') {
-        let mut parts = Vec::new();
-        for part in raw.split('+') {
-            parts.push(key_token(part)?);
+        // SendKeys combo syntax: ^ = Ctrl, % = Alt, + = Shift, # = Win,
+        // applied as prefixes to the final key token (e.g. ctrl+l -> "^l").
+        let parts: Vec<&str> = raw.split('+').collect();
+        let (mods, last) = parts.split_at(parts.len() - 1);
+        let mut prefix = String::new();
+        for m in mods {
+            match m.trim().to_lowercase().as_str() {
+                "ctrl" | "control" => prefix.push('^'),
+                "alt" => prefix.push('%'),
+                "shift" => prefix.push('+'),
+                "meta" | "win" | "cmd" | "command" => prefix.push('#'),
+                other => {
+                    return Err(CoreError::InvalidInput(format!(
+                        "unknown modifier '{other}' in key combo '{name}' (use ctrl/alt/shift/meta + key)"
+                    )))
+                }
+            }
         }
-        return Ok(parts.join("+"));
+        return Ok(format!("{prefix}{}", key_token(last[0])?));
     }
     let lower = raw.to_lowercase();
     let named = match lower.as_str() {
@@ -2032,6 +2046,13 @@ mod tests {
                 "{why}: {err}"
             );
         }
+        // SendKeys combo tokens use ^/%/+/# prefixes, not literal "+"
+        assert_eq!(key_token("ctrl+l").unwrap(), "^l");
+        assert_eq!(key_token("ctrl+`").unwrap(), "^`");
+        assert_eq!(key_token("alt+f4").unwrap(), "%{F4}");
+        assert_eq!(key_token("shift+tab").unwrap(), "+{TAB}");
+        assert_eq!(key_token("enter").unwrap(), "{ENTER}");
+        assert!(key_token("ctrl+hyperdrive").is_err());
         // valid input op in Ask mode without an approver must be gated, never executed
         let err = reg
             .execute("computer_use", json!({"op": "click", "x": 1, "y": 1}), &ctx)

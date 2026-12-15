@@ -2677,7 +2677,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/extensions/install", post(install_plugin))
         .route("/api/extensions/install-skill", post(install_skill))
         .route(
-            "/api/extensions/:kind/:name",
+            "/api/extensions/delete/:kind/:name",
             axum::routing::delete(delete_extension_dir),
         )
         .route("/api/sessions/import", post(import_sessions))
@@ -3632,21 +3632,21 @@ mod tests {
             .any(|s| s["name"] == "reviewer"));
         // delete installed skill + plugin
         let del_skill = client
-            .delete(format!("{base}/api/extensions/skills/reviewer"))
+            .delete(format!("{base}/api/extensions/delete/skills/reviewer"))
             .send()
             .await
             .unwrap();
         assert_eq!(del_skill.status().as_u16(), 200);
         assert!(!dir.join(".zcode/skills/reviewer").exists());
         let del_plugin = client
-            .delete(format!("{base}/api/extensions/plugins/demo"))
+            .delete(format!("{base}/api/extensions/delete/plugins/demo"))
             .send()
             .await
             .unwrap();
         assert_eq!(del_plugin.status().as_u16(), 200);
         assert!(!dir.join(".zcode/plugins/demo").exists());
         let del_again = client
-            .delete(format!("{base}/api/extensions/skills/reviewer"))
+            .delete(format!("{base}/api/extensions/delete/skills/reviewer"))
             .send()
             .await
             .unwrap();

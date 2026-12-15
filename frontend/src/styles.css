@@ -833,3 +833,17 @@ button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, trans
 .wb-open { background: transparent; border: 0; color: var(--text); font-size: 12.5px; cursor: pointer; padding: 2px 2px; }
 .wb-chip .icon-btn { width: 24px; height: 24px; }
 .wb-chip .icon-btn svg { width: 12px; height: 12px; }
+
+/* pasted image attachments */
+.pending-images { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 2px 6px; }
+.pending-img { position: relative; display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.pending-img img { height: 44px; width: auto; display: block; }
+.pending-img button { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.pending-img button svg { width: 11px; height: 11px; }
+
+/* sidebar content-search hits */
+.content-hit { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 7px 10px; cursor: pointer; color: var(--text); }
+.content-hit:hover { background: var(--surface-hover); }
+.content-hit-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content-hit-snippet { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models-test-msg { font-size: 12.5px; margin: 2px 0 8px; }

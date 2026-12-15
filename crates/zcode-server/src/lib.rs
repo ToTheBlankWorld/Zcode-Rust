@@ -339,6 +339,77 @@ async fn list_sessions(State(st): State<AppState>) -> impl IntoResponse {
             .into_response(),
     }
 }
+#[derive(Debug, Deserialize)]
+pub struct SessionSearchQuery {
+    pub q: String,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Full-text search across session message bodies (user/assistant text).
+async fn search_sessions(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<SessionSearchQuery>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let needle = q.q.trim().to_lowercase();
+    if needle.is_empty() {
+        return Json(json!({"results": []})).into_response();
+    }
+    let limit = q.limit.unwrap_or(20).clamp(1, 50);
+    let mut results = Vec::new();
+    if let Ok(sessions) = st.store.list_sessions(200) {
+        for summary in &sessions {
+            if results.len() >= limit {
+                break;
+            }
+            let Ok(Some(full)) = st.store.load_session(&summary.id) else {
+                continue;
+            };
+            let mut matches = 0usize;
+            let mut snippet: Option<String> = None;
+            let mut role = "";
+            for m in &full.messages {
+                if !matches!(m.role, zcode_core::Role::User | zcode_core::Role::Assistant) {
+                    continue;
+                }
+                let lower = m.content.to_lowercase();
+                if let Some(byte_idx) = lower.find(&needle) {
+                    matches += 1;
+                    if snippet.is_none() {
+                        let chars: Vec<char> = m.content.chars().collect();
+                        let char_idx = m.content[..byte_idx.min(m.content.len())].chars().count();
+                        let start = char_idx.saturating_sub(60);
+                        let end = (char_idx + 120).min(chars.len());
+                        snippet = Some(
+                            chars[start..end]
+                                .iter()
+                                .collect::<String>()
+                                .replace('\n', " "),
+                        );
+                        role = m.role.as_str();
+                    }
+                }
+            }
+            if matches > 0 {
+                results.push(json!({
+                    "id": full.id,
+                    "title": full.title,
+                    "workspace": full.workspace,
+                    "updated_at": full.updated_at,
+                    "matches": matches,
+                    "role": role,
+                    "snippet": snippet.unwrap_or_default(),
+                }));
+            }
+        }
+    }
+    Json(json!({"results": results})).into_response()
+}
+
 async fn create_session(
     State(st): State<AppState>,
     Json(body): Json<SessionBody>,
@@ -2997,6 +3068,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/config", get(get_config))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/sessions", get(list_sessions).post(create_session))
+        .route("/api/sessions/search", get(search_sessions))
         .route(
             "/api/sessions/:id",
             get(get_session)
@@ -3551,6 +3623,56 @@ mod tests {
         assert!(!host_allowed("evil.example.com:3030"));
         assert!(!host_allowed("8.8.8.8:3030"));
         assert!(!host_allowed("172.32.0.1:3030"));
+    }
+
+    #[tokio::test]
+    async fn session_content_search() {
+        let (base, dir) = spawn_test_server("contentsearch").await;
+        let client = reqwest::Client::new();
+        let sess: Value = client
+            .post(format!("{base}/api/sessions"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = sess["session"]["id"].as_str().unwrap().to_string();
+        let chat = client
+            .post(format!("{base}/api/sessions/{id}/chat"))
+            .json(&json!({"text": "please remember the needleword42 token"}))
+            .send()
+            .await
+            .unwrap();
+        assert!(chat.status().is_success());
+        let _ = chat.text().await.unwrap();
+        let found: Value = client
+            .get(format!("{base}/api/sessions/search?q=needleword42"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let results = found["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["id"], id);
+        assert!(results[0]["matches"].as_u64().unwrap_or(0) >= 1);
+        assert!(results[0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("needleword42"));
+        let none: Value = client
+            .get(format!("{base}/api/sessions/search?q=zzz-no-such-text"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(none["results"].as_array().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

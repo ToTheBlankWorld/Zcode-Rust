@@ -243,6 +243,19 @@ export default function App() {
   const [paneTab, setPaneTab] = useState<PaneTab>(null);
   const [paneWidth, setPaneWidth] = useState(() => Number(localStorage.getItem("zcode-pane-width") ?? 372));
   const [searchQ, setSearchQ] = useState("");
+  const [contentHits, setContentHits] = useState<any[]>([]);
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (q.length < 2) { setContentHits([]); return; }
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      try {
+        const r = await (await fetch(`${API_BASE}/api/sessions/search?q=${encodeURIComponent(q)}`)).json();
+        if (!cancelled) setContentHits(Array.isArray(r.results) ? r.results : []);
+      } catch { if (!cancelled) setContentHits([]); }
+    }, 350);
+    return () => { cancelled = true; window.clearTimeout(t); };
+  }, [searchQ]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [timeFilter, setTimeFilter] = useState<"all" | "today" | "week">("all");
   const [booted, setBooted] = useState(false);
@@ -279,6 +292,7 @@ export default function App() {
   const [mentionBoards, setMentionBoards] = useState<{ name: string; strokes: number; points: number }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
+  const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [officeMode, setOfficeMode] = useState(() => localStorage.getItem("zcode-interface-mode") === "office");
   const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
   const [termOpen, setTermOpen] = useState(() => localStorage.getItem("zcode-term-open") === "1");
@@ -862,8 +876,10 @@ export default function App() {
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
-    if (imagePaths.length) pushToast(`Attaching ${imagePaths.length} image(s) as multimodal content`);
-    try { await streamChat(sid, sentText, onEvent, ac.signal, model, planMode, imagePaths); }
+    const sendImages = [...imagePaths, ...pendingImages];
+    if (pendingImages.length) setPendingImages([]);
+    if (sendImages.length) pushToast(`Attaching ${sendImages.length} image(s) as multimodal content`);
+    try { await streamChat(sid, sentText, onEvent, ac.signal, model, planMode, sendImages); }
     catch (err: any) { if (err?.name !== "AbortError") setMessages((m) => [...m, { role: "error", content: String(err?.message ?? err) }]); }
     setBusy(false); void refreshSessions();
   }
@@ -1106,6 +1122,17 @@ export default function App() {
           </div>
         )}
         <div className="session-list">
+          {contentHits.length > 0 && (
+            <>
+              <div className="task-section-label">Content matches</div>
+              {contentHits.map((h: any) => (
+                <button key={h.id} type="button" className="content-hit" onClick={() => void loadSession(h.id)}>
+                  <span className="content-hit-title">{h.title}</span>
+                  <span className="content-hit-snippet">…{h.snippet}…</span>
+                </button>
+              ))}
+            </>
+          )}
           {projectRows.length > 0 && (
             <div className="task-section-head">
               <button type="button" className="task-section-toggle" onClick={toggleAllProjects} aria-expanded={!allProjectsCollapsed}>
@@ -1357,6 +1384,20 @@ export default function App() {
                 setSlashMenu(null);
               }
             }} rows={2}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+                if (!files.length) return;
+                e.preventDefault();
+                for (const f of files.slice(0, 4)) {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const url = String(reader.result ?? "");
+                    if (url) setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, url]));
+                  };
+                  reader.readAsDataURL(f);
+                }
+                pushToast("Image pasted — will attach on send");
+              }}
               placeholder={messages.length ? "Ask for follow-up changes" : "Ask ZCode anything, @ to add context, / for commands or capabilities"}
               onKeyDown={(e) => {
                 if (slashMenu && slashMenu.items.length > 0) {
@@ -1464,6 +1505,16 @@ export default function App() {
                     </div>
                   </>
                 )}
+              </div>
+            )}
+            {pendingImages.length > 0 && (
+              <div className="pending-images" aria-label="Attached images">
+                {pendingImages.map((src, i) => (
+                  <span key={i} className="pending-img">
+                    <img src={src} alt={`Attached image ${i + 1}`} />
+                    <button type="button" aria-label={`Remove attached image ${i + 1}`} onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}><IconX /></button>
+                  </span>
+                ))}
               </div>
             )}
             <div className="composer-row">

@@ -107,7 +107,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 
 ## 📥 Installation (Windows)
 
-1. Run the installer — `Zcode-Rust_0.1.0-rc20_x64-setup.exe` (unsigned;
+1. Run the installer — `Zcode-Rust_0.1.0-rc21_x64-setup.exe` (unsigned;
    SmartScreen → *More info → Run anyway*):
    `apps/desktop/src-tauri/target/release/bundle/nsis/`
 2. Launch **Zcode-Rust** — the embedded backend starts automatically.

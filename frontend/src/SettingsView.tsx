@@ -87,7 +87,7 @@ interface Props {
   onWorkspaceChange: (p: string) => void;
   model: string;
   onModelChange: (m: string) => void;
-  pushToast: (msg: string, kind?: "ok" | "err" | "info") => void;
+  pushToast: (msg: string, kind?: "ok" | "error" | "info") => void;
 }
 
 export default function SettingsView(props: Props) {
@@ -415,7 +415,7 @@ function ModelsPage(props: Props) {
       await req(`/api/profiles/${id}/activate`, { method: "POST" });
       await load();
       props.pushToast("Provider activated");
-    } catch (e: any) { props.pushToast(String(e?.message ?? e), "err"); }
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   async function removeProfile(id: string) {
     if (!window.confirm("Delete this provider profile?")) return;
@@ -520,7 +520,7 @@ function OfficialKeyForm({ official, onDone, pushToast }: { official: OfficialPr
   const [model, setModel] = useState(official.models[0] ?? "");
   const [busy, setBusy] = useState(false);
   async function save() {
-    if (!key.trim()) { pushToast("Paste your Z.ai API key first", "err"); return; }
+    if (!key.trim()) { pushToast("Paste your Z.ai API key first", "error"); return; }
     setBusy(true);
     try {
       await req("/api/credentials", { method: "POST", body: JSON.stringify({ provider: official.kind, api_key: key.trim() }) });
@@ -530,7 +530,7 @@ function OfficialKeyForm({ official, onDone, pushToast }: { official: OfficialPr
       setKey("");
       pushToast(`${official.name} configured and activated`);
       if (id) onDone(id);
-    } catch (e: any) { pushToast(String(e?.message ?? e), "err"); }
+    } catch (e: any) { pushToast(String(e?.message ?? e), "error"); }
     setBusy(false);
   }
   return (
@@ -566,7 +566,7 @@ function AddProviderForm({ onDone, pushToast }: { onDone: (id: string) => void; 
       if (id) await req(`/api/profiles/${id}/activate`, { method: "POST" });
       pushToast("Provider added and activated");
       if (id) onDone(id);
-    } catch (e: any) { pushToast(String(e?.message ?? e), "err"); }
+    } catch (e: any) { pushToast(String(e?.message ?? e), "error"); }
     setBusy(false);
   }
   return (
@@ -884,7 +884,7 @@ function SyncPage(props: Props) {
       a.href = url; a.download = "zcode-rust-conversations.json"; a.click();
       URL.revokeObjectURL(url);
       props.pushToast(`Exported ${full.length} conversations`);
-    } catch (e: any) { props.pushToast(String(e?.message ?? e), "err"); }
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   return (
     <PageCard>
@@ -1227,7 +1227,7 @@ function ArchivePage(props: Props) {
       await req(`/api/sessions/${id}/archive`, { method: "POST", body: JSON.stringify({ archived: archivedFlag }) });
       props.pushToast(archivedFlag ? "Task archived" : "Task restored");
       await load();
-    } catch (e: any) { props.pushToast(String(e?.message ?? e), "err"); }
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   async function remove(id: string) {
     if (!window.confirm("Delete this conversation permanently?")) return;

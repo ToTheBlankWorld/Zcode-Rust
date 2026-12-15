@@ -10,7 +10,7 @@ import GitPanel from "./GitPanel";
 import BrowserPanel from "./BrowserPanel";
 import AutomationsPanel from "./AutomationsPanel";
 import {
-  IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
+  IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey, IconDevice,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
   IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer, IconMic, IconShield, IconThumbsUp, IconThumbsDown, IconBug, IconPresentation, IconCalendarCheck,
 } from "./icons";
@@ -367,7 +367,7 @@ export default function App() {
 
   function startVoice() {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) { pushToast("Voice input is not available in this webview — type your message instead", "err"); return; }
+    if (!SR) { pushToast("Voice input is not available in this webview — type your message instead", "error"); return; }
     try {
       const rec = new SR();
       rec.lang = navigator.language;
@@ -376,10 +376,10 @@ export default function App() {
         const text = [...ev.results[0]].map((r: any) => r.transcript).join("");
         if (text) setInput((cur) => (cur ? `${cur} ${text}` : text));
       };
-      rec.onerror = () => pushToast("Voice input stopped (no speech recognized)", "err");
+      rec.onerror = () => pushToast("Voice input stopped (no speech recognized)", "error");
       rec.start();
       pushToast("Listening… speak now");
-    } catch { pushToast("Voice input unavailable in this webview", "err"); }
+    } catch { pushToast("Voice input unavailable in this webview", "error"); }
   }
 
   async function send() {

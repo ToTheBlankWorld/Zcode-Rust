@@ -1807,6 +1807,24 @@ function SyncPage(props: Props) {
       } catch { /* ignore */ }
     })();
   }, [loadHosts]);
+  // Migration bundles must never carry secrets: API keys live in the OS
+  // keyring (never exported), and secret-looking settings fields plus MCP
+  // server env values are stripped before writing the file.
+  function sanitizeSettings(v: any): any {
+    if (Array.isArray(v)) return v.map(sanitizeSettings);
+    if (v && typeof v === "object") {
+      const out: Record<string, any> = {};
+      for (const [k, val] of Object.entries(v)) {
+        if (/key|token|secret|password|credential/i.test(k)) continue;
+        out[k] = val;
+      }
+      if (Array.isArray(out.mcp_servers)) {
+        out.mcp_servers = out.mcp_servers.map((s: any) => (s && typeof s === "object" ? { ...s, env: Object.fromEntries(Object.keys(s.env ?? {}).map((ek) => [ek, ""])) } : s));
+      }
+      return out;
+    }
+    return v;
+  }
   async function exportAll() {
     try {
       const list = (await api.sessions()).sessions ?? [];
@@ -1814,20 +1832,46 @@ function SyncPage(props: Props) {
       for (const s of list.slice(0, 100)) {
         try { full.push((await api.getSession(s.id)).session); } catch { /* skip */ }
       }
-      const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), sessions: full }, null, 2)], { type: "application/json" });
+      let settings: any = null;
+      let profiles: any[] = [];
+      try { settings = sanitizeSettings(((await api.settings()).settings ?? {}) as any); } catch { /* ignore */ }
+      try {
+        const pf = (await req("/api/profiles")).profiles ?? [];
+        profiles = pf.map((p: any) => ({ name: p.name, kind: p.kind, model: p.model, base_url: p.base_url ?? "" }));
+      } catch { /* ignore */ }
+      const bundle: Record<string, any> = { exported_at: new Date().toISOString(), format: 2, sessions: full };
+      if (settings) bundle.settings = settings;
+      if (profiles.length) bundle.profiles = profiles;
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = "zcode-rust-conversations.json"; a.click();
+      a.href = url; a.download = "zcode-rust-data.json"; a.click();
       URL.revokeObjectURL(url);
-      props.pushToast(`Exported ${full.length} conversations`);
+      props.pushToast(`Exported ${full.length} conversations${settings ? " + settings" : ""}${profiles.length ? ` + ${profiles.length} profiles` : ""} (secrets excluded)`);
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   async function importFile(file: File) {
     try {
       const parsed = JSON.parse(await file.text());
+      const parts: string[] = [];
+      if (parsed && typeof parsed === "object" && parsed.settings && typeof parsed.settings === "object") {
+        await api.saveSettings(sanitizeSettings(parsed.settings));
+        parts.push("settings applied");
+      }
+      if (Array.isArray(parsed?.profiles)) {
+        let added = 0;
+        for (const p of parsed.profiles) {
+          if (!p?.name) continue;
+          try { await req("/api/profiles", { method: "POST", body: JSON.stringify({ name: String(p.name), kind: String(p.kind ?? "openai"), model: String(p.model ?? ""), base_url: String(p.base_url ?? "") }) }); added++; } catch { /* duplicate or invalid: skip */ }
+        }
+        if (added) parts.push(`${added} profiles`);
+      }
       const sessions = (parsed as any).sessions ?? parsed;
-      const r = await req("/api/sessions/import", { method: "POST", body: JSON.stringify({ sessions }) });
-      props.pushToast(`Imported ${r.imported} conversations${r.skipped ? ` (${r.skipped} skipped)` : ""}`);
+      if (Array.isArray(sessions) && sessions.length) {
+        const r = await req("/api/sessions/import", { method: "POST", body: JSON.stringify({ sessions }) });
+        parts.push(`imported ${r.imported} conversations${r.skipped ? ` (${r.skipped} skipped)` : ""}`);
+      }
+      props.pushToast(parts.length ? `Imported: ${parts.join(", ")}` : "Nothing importable in that file", parts.length ? undefined : "error");
       props.onAfterDataChange?.();
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
@@ -1867,11 +1911,11 @@ function SyncPage(props: Props) {
           <IconDatabase />
           <div>
             <strong>Local-first storage</strong>
-            <p className="muted">Sessions, settings, profiles, and approvals live in a local SQLite database{dataDir ? <> at <span className="mono wrap-any">{cleanPath(dataDir)}</span></> : ""}. There is no cloud sync account in the Rust build; export/import below is the supported way to move or back up conversations and to migrate data between machines.</p>
+            <p className="muted">Sessions, settings, profiles, and approvals live in a local SQLite database{dataDir ? <> at <span className="mono wrap-any">{cleanPath(dataDir)}</span></> : ""}. There is no cloud sync account in the Rust build; Migrate data (top right) exports conversations + settings + profiles as one bundle (secrets and MCP env values are stripped — API keys stay in your OS keyring) for backup or moving between machines.</p>
           </div>
         </div>
         <div className="settings-actions">
-          <Button variant="outline" onClick={() => fileRef.current?.click()}>Import conversations…</Button>
+          <Button variant="outline" onClick={() => fileRef.current?.click()}>Import data…</Button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
         </div>
       </PageCard>

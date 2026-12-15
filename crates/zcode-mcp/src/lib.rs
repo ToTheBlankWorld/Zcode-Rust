@@ -716,9 +716,15 @@ impl McpService for HttpMcpClient {
 /// Owns all configured MCP server connections. Servers are spawned lazily
 /// on first tool discovery and killed on removal/shutdown.
 #[derive(Default)]
+type ToolCache = HashMap<String, (std::time::Instant, Vec<McpToolDef>)>;
+
 pub struct McpManager {
     clients: Arc<Mutex<HashMap<String, Arc<dyn McpService>>>>,
     configs: Arc<Mutex<HashMap<String, McpServerConfig>>>,
+    /// Per-server tools/list cache with a short TTL: chat turns refresh MCP
+    /// tools before every request, and a live round-trip per server per turn
+    /// is wasteful when tool sets effectively never change mid-session.
+    tool_cache: Arc<Mutex<ToolCache>>,
     timeout_secs: u64,
 }
 impl McpManager {
@@ -730,10 +736,12 @@ impl McpManager {
     }
     pub async fn upsert_config(&self, cfg: McpServerConfig) -> std::result::Result<(), String> {
         cfg.validate()?;
+        self.tool_cache.lock().await.remove(&cfg.name);
         self.configs.lock().await.insert(cfg.name.clone(), cfg);
         Ok(())
     }
     pub async fn remove_config(&self, name: &str) -> bool {
+        self.tool_cache.lock().await.remove(name);
         let existed = self.configs.lock().await.remove(name).is_some();
         if let Some(client) = self.clients.lock().await.remove(name) {
             client.shutdown().await;
@@ -791,6 +799,7 @@ impl McpManager {
         }
     }
     pub async fn disconnect(&self, name: &str) -> bool {
+        self.tool_cache.lock().await.remove(name);
         match self.clients.lock().await.remove(name) {
             Some(c) => {
                 c.shutdown().await;
@@ -808,15 +817,28 @@ impl McpManager {
     /// Discover tools across all enabled servers. Per-server failures are
     /// collected as diagnostics instead of failing the whole call.
     pub async fn discover_all(&self) -> (Vec<McpToolDef>, Vec<String>) {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(30);
         let mut all = Vec::new();
         let mut errors = Vec::new();
         for cfg in self.configs().await {
             if !cfg.enabled {
                 continue;
             }
+            if let Some((at, tools)) = self.tool_cache.lock().await.get(&cfg.name) {
+                if at.elapsed() < TTL {
+                    all.extend(tools.iter().cloned());
+                    continue;
+                }
+            }
             match self.client(&cfg.name).await {
                 Ok(c) => match c.list_tools().await {
-                    Ok(mut tools) => all.append(&mut tools),
+                    Ok(tools) => {
+                        self.tool_cache
+                            .lock()
+                            .await
+                            .insert(cfg.name.clone(), (std::time::Instant::now(), tools.clone()));
+                        all.extend(tools);
+                    }
                     Err(e) => errors.push(format!("{}: tools/list failed: {e}", cfg.name)),
                 },
                 Err(e) => errors.push(format!("{}: connect failed: {e}", cfg.name)),

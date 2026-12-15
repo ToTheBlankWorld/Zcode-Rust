@@ -545,6 +545,13 @@ export default function App() {
         await refreshSessions();
         const list = (await api.sessions()).sessions;
         if (list[0]) await loadSession(list[0].id);
+        else if (localStorage.getItem("zcode-onboarded") !== "1") {
+          // Brand-new profile (no sessions yet): welcome with the tour once.
+          try {
+            const st = ((await api.settings()).settings ?? {}) as Record<string, any>;
+            if (st.onboarding_done !== true) setTourOpen(true);
+          } catch { /* ignore */ }
+        }
       } catch { setStatus("offline — start the Rust server (zcode-rust serve)"); } finally { setBooted(true); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -7,10 +7,12 @@ import CredentialPanel from "./CredentialPanel";
 import UpdatePanel from "./UpdatePanel";
 import FileExplorer from "./FileExplorer";
 import GitPanel from "./GitPanel";
+import BrowserPanel from "./BrowserPanel";
+import AutomationsPanel from "./AutomationsPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer,
 } from "./icons";
 import WindowControls, { headerDragStart, headerDragDoubleClick } from "./WindowControls";
 import SettingsView, { SLASH_COMMANDS, type SettingsPage } from "./SettingsView";
@@ -73,7 +75,7 @@ function renderRich(text: string): React.ReactNode {
   });
   return <div className="rich">{blocks}</div>;
 }
-type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | "git" | null;
+type PaneTab = "files" | "terminal" | "settings" | "tools" | "mcp" | "plugins" | "updates" | "git" | "browser" | "automations" | null;
 
 function relTime(ts: number): string {
   const d = Date.now() - ts;
@@ -459,6 +461,8 @@ export default function App() {
       { id: "mcp", label: "Open MCP servers", icon: <IconBlocks />, run: () => setPaneTab("mcp") },
       { id: "plugins", label: "Open Plugins & skills", icon: <IconKey />, run: () => setPaneTab("plugins") },
       { id: "git", label: "Open Git changes", icon: <IconGit />, run: () => setPaneTab("git") },
+      { id: "browser", label: "Open Browser", icon: <IconGlobe />, run: () => setPaneTab("browser") },
+      { id: "automations", label: "Open Automations", icon: <IconTimer />, run: () => setPaneTab("automations") },
       { id: "settings", label: "Open Settings", icon: <IconGear />, run: () => openSettings("general") },
       { id: "updates", label: "Check for updates", icon: <IconRefresh />, run: () => setPaneTab("updates") },
       { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? <IconSun /> : <IconMoon />, run: () => setTheme(theme === "dark" ? "light" : "dark") },
@@ -545,8 +549,8 @@ export default function App() {
         </div>
         <nav className="nav">
           <button className="nav-item" onClick={() => void newSession()}><IconSparkle /> <span className="nav-label">New task</span> <kbd>Ctrl+N</kbd></button>
-          <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> <span className="nav-label">Plugins &amp; skills</span></button>
-          <button className="nav-item" onClick={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}><IconCommand /> <span className="nav-label">Command palette</span> <kbd>Ctrl+K</kbd></button>
+          <button className={`nav-item ${paneTab === "automations" ? "active" : ""}`} onClick={() => openPane("automations")}><IconTimer /> <span className="nav-label">Automations</span></button>
+          <button className={`nav-item ${paneTab === "plugins" ? "active" : ""}`} onClick={() => openPane("plugins")}><IconBlocks /> <span className="nav-label">Plugin Marketplace</span></button>
         </nav>
         <div className="task-head">
           <span>Task list</span>
@@ -569,6 +573,7 @@ export default function App() {
           </div>
         )}
         <div className="session-list">
+          {grouped.length > 0 && <div className="task-section-label">Projects</div>}
           {grouped.map(([ws, list]) => (
             <div key={ws} className="project-group">
               <div className="project-title"><IconFolder /> {baseName(ws)}</div>
@@ -591,6 +596,7 @@ export default function App() {
               <Skeleton className="h-8 w-3/5" />
             </div>
           )}
+          {sessions.some((s) => !s.archived && !s.workspace) && <div className="task-section-label">Tasks</div>}
           {booted && sessions.length === 0 && <p className="muted pad">No tasks yet.</p>}
           {sessions.length > 0 && grouped.length === 0 && <p className="muted pad">No tasks match “{searchQ}”.</p>}
         </div>
@@ -609,6 +615,7 @@ export default function App() {
           <DropdownMenu>
             <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
             <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}>Command palette<span className="menu-hint">Ctrl+K</span></DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { const s = sessions.find((x) => x.id === activeId); if (s) void renameSession(s.id, { stopPropagation: () => {} } as React.MouseEvent); }}>Rename conversation</DropdownMenuItem>
               <DropdownMenuItem onSelect={exportSession}>Export as Markdown</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { if (activeId) void deleteSession(activeId, { stopPropagation: () => {} } as React.MouseEvent); }}>Delete conversation</DropdownMenuItem>
@@ -815,6 +822,8 @@ export default function App() {
                 <TabsTrigger value="settings"><IconGear />Settings</TabsTrigger>
                 <TabsTrigger value="updates"><IconRefresh />Updates</TabsTrigger>
                 <TabsTrigger value="git"><IconGit />Git</TabsTrigger>
+                <TabsTrigger value="browser"><IconGlobe />Browser</TabsTrigger>
+                <TabsTrigger value="automations"><IconTimer />Automations</TabsTrigger>
               </TabsList>
               <Tip label="Close panel"><button className="icon-btn" onClick={() => setPaneTab(null)} aria-label="Close panel"><IconX /></button></Tip>
               <WindowControls />
@@ -826,6 +835,8 @@ export default function App() {
               <TabsContent value="plugins"><ExtensionsPanel /></TabsContent>
               <TabsContent value="updates"><UpdatePanel /></TabsContent>
               <TabsContent value="git"><GitPanel /></TabsContent>
+              <TabsContent value="browser"><BrowserPanel /></TabsContent>
+              <TabsContent value="automations"><AutomationsPanel /></TabsContent>
               <TabsContent value="tools">
                 <section>
                   <h3>Tools</h3>

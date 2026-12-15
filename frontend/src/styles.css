@@ -71,7 +71,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .icon-btn:disabled { opacity: .35; cursor: default; }
 .icon-btn.active { background: var(--surface-hover); color: var(--text); }
 .nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 10px; border-bottom: 1px solid var(--border); }
-.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; color: var(--text); padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; color: var(--text); padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.nav-item svg { width: 17px; height: 17px; flex: none; }
+.brand-row .icon-btn svg { width: 16px; height: 16px; }
 .nav-item:hover { background: var(--surface-hover); }
 .nav-item.active { background: var(--surface-hover); }
 .nav-item kbd { margin-left: auto; color: var(--faint); font-size: 10.5px; font-family: inherit; }
@@ -467,3 +469,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .pane-head button[role="tab"] { flex: none; }
 .pane-body .git-path { background: transparent; border: 0; border-radius: 0; padding: 2px 0; box-shadow: none; }
 .pane-body .git-path:hover { background: transparent; filter: none; }
+
+.task-section-label { color: var(--faint); font-size: 11.5px; font-weight: 600; padding: 8px 6px 4px; }
+.menu-hint { margin-left: auto; color: var(--faint); font-size: 11px; padding-left: 18px; }
+.browser-out { max-height: 520px; white-space: pre-wrap; }
+.session-row { font-size: 13px; }

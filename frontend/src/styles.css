@@ -41,6 +41,7 @@
   --hover: rgba(13, 13, 13, 0.05);
   --selected: rgba(13, 13, 13, 0.05);
   --border: rgba(10, 10, 10, 0.1);
+  --border-hover: rgba(13, 13, 13, 0.15);
   --text: #262626;
   --dim: #525252;
   --faint: #8a8a8a;
@@ -488,3 +489,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .boot-logo, .boot-name, .boot-bar, .boot-bar span, .shell, .sidebar > *, .main, .msg { animation: none !important; }
   .boot-splash { transition: none; }
 }
+
+.provider-add-btn { background: #fafafa !important; color: #0a0a0a !important; border-color: transparent !important; }
+.provider-add-btn:hover { background: #e5e5e5 !important; }
+:root[data-theme="light"] .provider-add-btn { background: #0a0a0a !important; color: #fafafa !important; }
+.settings-nav-item:focus-visible { outline: 2px solid var(--border-hover); outline-offset: -2px; }
+.provider-row:focus-visible { outline: 2px solid var(--border-hover); outline-offset: -2px; }

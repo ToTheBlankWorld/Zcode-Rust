@@ -197,8 +197,8 @@ function GeneralPage(props: Props) {
   const [, save] = useSettings();
   const [perm, setPerm] = useState("ask");
   const [planDefault, setPlanDefault] = useState(false);
-  const [value, setValue] = useState(props.workspacePath);
-  useEffect(() => { setValue(props.workspacePath); }, [props.workspacePath]);
+  const [value, setValue] = useState(() => cleanPath(props.workspacePath));
+  useEffect(() => { setValue(cleanPath(props.workspacePath)); }, [props.workspacePath]);
   useEffect(() => {
     void (async () => {
       try {
@@ -310,7 +310,7 @@ function ModelsPage(props: Props) {
       try {
         const qs = new URLSearchParams({ kind, base_url: base });
         const r = await req(`/api/models?${qs.toString()}`);
-        if (alive && Array.isArray(r.models)) { setLiveModels(r.models); setModelCount(r.models.length); }
+        if (alive && Array.isArray(r.models) && r.models.length > 0) { setLiveModels(r.models); setModelCount(r.models.length); }
       } catch { /* keep offline/empty state */ }
     })();
     return () => { alive = false; };
@@ -342,7 +342,7 @@ function ModelsPage(props: Props) {
       <div className="settings-toolbar">
         <span className="spacer" />
         <Button variant="ghost" size="icon" title="Refresh providers" aria-label="Refresh providers" onClick={() => void refresh()}><span className={refreshing ? "spin" : ""}><IconRefresh /></span></Button>
-        <Button variant="primary" onClick={() => setShowAdd((v) => !v)}><IconPlus /> Add provider</Button>
+        <Button variant="primary" className="provider-add-btn" onClick={() => setShowAdd((v) => !v)}><IconPlus /> Add provider</Button>
       </div>
       {showAdd && <AddProviderForm onDone={async (id) => { setShowAdd(false); await load(); setSelected(`profile:${id}`); }} pushToast={props.pushToast} />}
       <div className="models-layout">

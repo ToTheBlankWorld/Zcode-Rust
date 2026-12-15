@@ -310,7 +310,7 @@
           <tr><td class="k">Live model</td><td>OpenRouter · <code>meta/muse-ember-1.1:free</code> — chat, multi-turn, tool calls, bug fix, approvals, cancellation</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Dependency audit</td><td><code>cargo audit</code> clean · <code>npm audit</code> 0 vulnerabilities</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Desktop launch</td><td>Debug + release builds launched; embedded backend autostarts; clean shutdown verified</td><td class="ok">Pass</td></tr>
-          <tr><td class="k">Installer</td><td>NSIS · 5,540,776 bytes · SHA-256 below · install → launch → upgrade-preserves-data → uninstall all exercised</td><td class="ok">Pass</td></tr>
+          <tr><td class="k">Installer</td><td>NSIS · 5,555,296 bytes · SHA-256 below · install → launch → upgrade-preserves-data → uninstall all exercised</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Signing</td><td>Unsigned — no Authenticode certificate in this environment; pipeline is wired for the owner’s certificate</td><td>Pending owner</td></tr>
           <tr><td class="k">Auto-update</td><td>Updater integrated and signature-verified by design, but ships disabled until a production public key + endpoint are provided</td><td>Pending owner</td></tr>
           <tr><td class="k">Plugin network</td><td>Capability-gated (default-deny) with audit logging; OS-level network isolation is <em>not</em> enforced — documented residual risk</td><td>Documented</td></tr>
@@ -318,7 +318,7 @@
       </table>
       <button class="copy-btn" id="copy-sha" type="button">Copy installer SHA-256</button>
     </div>
-    <p class="mono" id="sha" style="margin-top:14px;color:var(--ink-faint)">SHA-256&nbsp;&nbsp;A0495B7302315AA46DD72ED4BE89AE57AD3931C011506681CE7FA491CADC657A</p>
+    <p class="mono" id="sha" style="margin-top:14px;color:var(--ink-faint)">SHA-256&nbsp;&nbsp;BC7C21F466A4E241A2BFD0875EA27CDF1EDF16CE0C50E1380185F963D69F3826</p>
     <p class="mono" id="copy-status" role="status" aria-live="polite" style="color:var(--rust-deep)"></p>
   </section>
 
@@ -381,7 +381,7 @@
   var status = document.getElementById("copy-status");
   if (btn) {
     btn.addEventListener("click", function () {
-      var sha = "A0495B7302315AA46DD72ED4BE89AE57AD3931C011506681CE7FA491CADC657A";
+      var sha = "BC7C21F466A4E241A2BFD0875EA27CDF1EDF16CE0C50E1380185F963D69F3826";
       function done(ok) { status.textContent = ok ? "SHA-256 copied to clipboard." : "Copy failed — select the hash above manually."; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(sha).then(function () { done(true); }, function () { done(false); });

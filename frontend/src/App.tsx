@@ -12,7 +12,7 @@ import AutomationsPanel from "./AutomationsPanel";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend,
-  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer,
+  IconSparkle, IconSun, IconTerminal, IconTrash, IconWrench, IconX, IconLoader, IconChevronDown, IconCopy, IconCheck, IconCommand, IconPanelLeft, IconGit, IconPlan, IconGlobe, IconFileDiff, IconSliders, IconMore, IconShare2, IconShare, IconHelp, IconMinus, IconSquare, IconTimer, IconMic, IconShield, IconThumbsUp, IconThumbsDown, IconBug, IconPresentation, IconCalendarCheck,
 } from "./icons";
 import WindowControls, { headerDragStart, headerDragDoubleClick } from "./WindowControls";
 import SettingsView, { SLASH_COMMANDS, type SettingsPage } from "./SettingsView";
@@ -93,10 +93,12 @@ function baseName(p: string): string {
 }
 function greeting(): string {
   const h = new Date().getHours();
-  if (h < 5) return "Burning the midnight oil — what are we building?";
-  if (h < 12) return "Good morning — what are we building?";
-  if (h < 18) return "Good afternoon — what are we building?";
-  return "Good evening — what are we building?";
+  if (h >= 5 && h < 9) return "Morning, ready when you are";
+  if (h >= 9 && h < 12) return "Morning, how can I help?";
+  if (h >= 12 && h < 14) return "Noon break?";
+  if (h >= 14 && h < 18) return "Good afternoon! Leave the rest to me.";
+  if (h >= 18 && h < 23) return "Evening, nice work today";
+  return "It's late-remember to take care of yourself.";
 }
 
 
@@ -190,12 +192,23 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedWorked, setExpandedWorked] = useState<Set<number>>(new Set());
+  const [votes, setVotes] = useState<Set<string>>(new Set());
+  const [knownWorkspaces, setKnownWorkspaces] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("zcode-known-workspaces") ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } });
   const [lastTurn, setLastTurn] = useState<{ ok: number; total: number; files: number; adds: number; dels: number } | null>(null);
   const turnStatsRef = useRef({ ok: 0, total: 0, files: new Map<string, { add: number; del: number }>(), argsById: new Map<string, any>() });
   const turnStartRef = useRef<number>(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  useEffect(() => {
+    const all = [workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean).map(cleanPath);
+    const merged = [...new Set([...all, ...knownWorkspaces])];
+    if (JSON.stringify(merged) !== JSON.stringify(knownWorkspaces)) {
+      setKnownWorkspaces(merged);
+      try { localStorage.setItem("zcode-known-workspaces", JSON.stringify(merged)); } catch { /* ignore */ }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, workspacePath]);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
@@ -342,6 +355,23 @@ export default function App() {
     const cur = sessions.find((s) => s.id === id)?.title ?? "";
     const title = window.prompt("Rename conversation", cur);
     if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
+  }
+
+  function startVoice() {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) { pushToast("Voice input is not available in this webview — type your message instead", "err"); return; }
+    try {
+      const rec = new SR();
+      rec.lang = navigator.language;
+      rec.interimResults = false;
+      rec.onresult = (ev: any) => {
+        const text = [...ev.results[0]].map((r: any) => r.transcript).join("");
+        if (text) setInput((cur) => (cur ? `${cur} ${text}` : text));
+      };
+      rec.onerror = () => pushToast("Voice input stopped (no speech recognized)", "err");
+      rec.start();
+      pushToast("Listening… speak now");
+    } catch { pushToast("Voice input unavailable in this webview", "err"); }
   }
 
   async function send() {
@@ -518,10 +548,33 @@ export default function App() {
     }
     return [...map.entries()];
   }, [sessions, searchQ, timeFilter]);
+  const projectRows = useMemo(() => {
+    const byWs = new Map<string, SessionSummary[]>();
+    grouped.forEach(([ws, list]) => byWs.set(ws, list));
+    const ordered: string[] = [];
+    for (const [ws] of grouped) ordered.push(ws);
+    if (!searchQ) for (const ws of knownWorkspaces) if (!byWs.has(ws)) ordered.push(ws);
+    return ordered.map((ws) => [ws, byWs.get(ws) ?? []] as const);
+  }, [grouped, knownWorkspaces, searchQ]);
   const workspaces = useMemo(() => [...new Set([workspacePath, ...sessions.map((s) => s.workspace)].filter(Boolean))], [sessions, workspacePath]);
   const empty = messages.length === 0 && pendingApprovals.length === 0;
 
   const openPane = (tab: Exclude<PaneTab, null>) => setPaneTab((cur) => (cur === tab ? null : tab));
+
+  let lastAssistantIdx = -1;
+  messages.forEach((m, idx) => { if (m.role === "assistant") lastAssistantIdx = idx; });
+
+  const workspaceDropdown = (trigger: React.ReactNode) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {workspaces.map((w) => (
+          <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{cleanPath(w)}</DropdownMenuItem>
+        ))}
+        <DropdownMenuItem onSelect={() => void changeWorkspace("__custom__")}>Custom path…</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   const splash = splashPhase !== "gone" ? (
     <div className={`boot-splash ${splashPhase === "leaving" ? "leaving" : ""}`} aria-hidden>
@@ -590,8 +643,8 @@ export default function App() {
           </div>
         )}
         <div className="session-list">
-          {grouped.length > 0 && <div className="task-section-label">Projects</div>}
-          {grouped.map(([ws, list]) => (
+          {projectRows.length > 0 && <div className="task-section-label">Projects</div>}
+          {projectRows.map(([ws, list]) => (
             <div key={ws} className="project-group">
               <div className="project-title"><IconFolder /> {baseName(ws)}</div>
               {list.map((s) => (
@@ -604,6 +657,7 @@ export default function App() {
                   </span>
                 </div>
               ))}
+              {list.length === 0 && <p className="project-empty">No tasks yet.</p>}
             </div>
           ))}
           {!booted && (
@@ -617,49 +671,51 @@ export default function App() {
           {booted && sessions.length === 0 && <p className="muted pad">No tasks yet.</p>}
           {sessions.length > 0 && grouped.length === 0 && <p className="muted pad">No tasks match “{searchQ}”.</p>}
         </div>
-        <div className="sidebar-foot">
-          <img className="avatar-img" src="icon.png" alt="" />
+        <button className="sidebar-account" onClick={() => openSettings("general")} title={status} aria-label="Account and settings">
+          <span className="account-avatar">Z</span>
+          <span className="account-name">{online ? "Local workspace" : "Offline"}</span>
           <span className={`status-dot ${online ? "on" : "off"}`} title={status} />
-          <span className="status-text">{online ? "Local workspace" : "Offline"}</span>
           <span className="spacer" />
-          <Tip label="Settings (Ctrl+,)"><button className={`icon-btn ${settingsOpen ? "active" : ""}`} aria-label="Settings" onClick={() => openSettings("general")}><IconGear /></button></Tip>
-        </div>
+          <IconDevice className="account-device" />
+          <IconGear />
+        </button>
       </aside>
 
       <main className={`main ${empty ? "is-empty" : ""}`}>
         <header className="app-header" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
-          <span className="header-title">{sessions.find((s) => s.id === activeId)?.title ?? "New task"}</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}>Command palette<span className="menu-hint">Ctrl+K</span></DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { const s = sessions.find((x) => x.id === activeId); if (s) void renameSession(s.id, { stopPropagation: () => {} } as React.MouseEvent); }}>Rename conversation</DropdownMenuItem>
-              <DropdownMenuItem onSelect={exportSession}>Export as Markdown</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { if (activeId) void deleteSession(activeId, { stopPropagation: () => {} } as React.MouseEvent); }}>Delete conversation</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {!empty && (
+            <>
+              {workspaceDropdown(
+                <button type="button" className="icon-btn" aria-label="Workspace" title={cleanPath(workspacePath)}><IconFolder /></button>
+              )}
+              <span className="header-title">{sessions.find((s) => s.id === activeId)?.title ?? "New task"}</span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}>Command palette<span className="menu-hint">Ctrl+K</span></DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { const s = sessions.find((x) => x.id === activeId); if (s) void renameSession(s.id, { stopPropagation: () => {} } as React.MouseEvent); }}>Rename conversation</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={exportSession}>Export as Markdown</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { if (activeId) void deleteSession(activeId, { stopPropagation: () => {} } as React.MouseEvent); }}>Delete conversation</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
           <span className="spacer" />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="ws-pill" aria-label="Workspace">
-                <IconFolder /> <span className="ws-trigger-text">{baseName(workspacePath) || "Workspace"}</span> <IconChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {workspaces.map((w) => (
-                <DropdownMenuItem key={w} checked={workspacePath === w} onSelect={() => void changeWorkspace(w)}>{cleanPath(w)}</DropdownMenuItem>
-              ))}
-              <DropdownMenuItem onSelect={() => void changeWorkspace("__custom__")}>Custom path…</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>
+          {!empty && workspaceDropdown(
+            <button type="button" className="header-ws-btn" aria-label="Workspace" title={cleanPath(workspacePath)}>
+              <IconFolder className="folder-amber" /> <IconChevronDown className="chev" />
+            </button>
+          )}
+          {!empty && <Tip label="Export conversation (Markdown)"><button className="icon-btn" aria-label="Export conversation" onClick={exportSession}><IconShare /></button></Tip>}
           <Tip label="Documentation"><a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a></Tip>
+          <Tip label="Toggle terminal"><button className={`icon-btn ${paneTab === "terminal" ? "active" : ""}`} aria-label="Toggle terminal" onClick={() => openPane("terminal")}><IconTerminal /></button></Tip>
           <Tip label="Toggle side panel"><button className="icon-btn" aria-label="Toggle side panel" onClick={() => setPaneTab((cur) => (cur ? null : "files"))}><IconPanel /></button></Tip>
           {!paneTab && <WindowControls />}
         </header>
         <div className="messages" key={activeId}>
           {empty && (
             <div className="empty-hero">
+              <img className="empty-watermark" src="z-watermark.svg" alt="" aria-hidden />
               <h2>{greeting()}</h2>
             </div>
           )}
@@ -676,6 +732,7 @@ export default function App() {
             </article>
           ))}
           {messages.map((m, i) => {
+            const msgTime = new Date(sessions.find((s) => s.id === activeId)?.updated_at ?? Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
             const callArgs = m.toolId ? (messages.find((x) => x.toolId === m.toolId && x.role === "tool_call")?.content ?? "{}") : "{}";
             if (m.role === "worked") {
               let start = 0;
@@ -709,7 +766,7 @@ export default function App() {
             }
             return (
               <article key={i} className={`msg group relative ${m.role}`}>
-                <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
+                {!(m.role === "assistant" && i === lastAssistantIdx) && <button className="msg-copy" title="Copy message" aria-label="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>}
                 {m.role !== "assistant" && m.role !== "user" && <header>{m.role}{m.toolName ? ` · ${m.toolName}` : ""}{m.success === false ? " · failed" : ""}</header>}
                 {m.role === "assistant" ? (<>
                   {renderRich(cleanPath(m.content))}{busy && i === messages.length - 1 && <span className="stream-caret" aria-hidden />}
@@ -724,7 +781,24 @@ export default function App() {
                       </div>
                     );
                   })}
-                </>) : <pre>{cleanPath(m.content)}</pre>}
+                  {i === lastAssistantIdx && (
+                    <div className="msg-actions">
+                      <button aria-label="Copy message" title="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
+                      <button aria-label="Good response" title="Good response" className={votes.has(`${i}:up`) ? "voted" : ""} onClick={() => setVotes((prev) => { const n = new Set(prev); const k = `${i}:up`; if (n.has(k)) n.delete(k); else { n.add(k); n.delete(`${i}:down`); } return n; })}><IconThumbsUp /></button>
+                      <button aria-label="Bad response" title="Bad response" className={votes.has(`${i}:down`) ? "voted" : ""} onClick={() => setVotes((prev) => { const n = new Set(prev); const k = `${i}:down`; if (n.has(k)) n.delete(k); else { n.add(k); n.delete(`${i}:up`); } return n; })}><IconThumbsDown /></button>
+                      <button aria-label="Share" title="Share" onClick={exportSession}><IconShare /></button>
+                      <span className="msg-time">{msgTime}</span>
+                    </div>
+                  )}
+                </>) : (<>
+                  <pre>{cleanPath(m.content)}</pre>
+                  {m.role === "user" && (
+                    <div className="msg-actions user-actions">
+                      <button aria-label="Copy message" title="Copy message" onClick={() => { void navigator.clipboard?.writeText(m.content).then(() => pushToast("Message copied")); }}><IconCopy /></button>
+                      <button aria-label="Edit message" title="Edit (load into composer)" onClick={() => { setInput(m.content); inputRef.current?.focus(); }}><IconPencil /></button>
+                    </div>
+                  )}
+                </>)}
               </article>
             );
           })}
@@ -742,20 +816,28 @@ export default function App() {
             </div>
           )}
           <form className="composer-card" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+            {empty && (
+              <div className="composer-context">
+                {workspaceDropdown(
+                  <Button type="button" variant="ghost" size="sm" className="composer-ws" aria-label="Workspace"><IconFolder /> {baseName(workspacePath) || "Workspace"} <IconChevronDown /></Button>
+                )}
+                <button type="button" className="icon-btn" title="Add workspace folder" aria-label="Add workspace folder" onClick={() => void changeWorkspace("__custom__")}><IconPlus /></button>
+              </div>
+            )}
             <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} rows={2}
-              placeholder={messages.length ? "Ask for follow-up changes" : "Ask Zcode-Rust to build, fix, or explain…"}
+              placeholder={messages.length ? "Ask for follow-up changes" : "Ask ZCode anything, @ to add context, / for commands or capabilities"}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
             <div className="composer-row">
               <button type="button" className="icon-btn" title="Browse files" onClick={() => openPane("files")}><IconPlus /></button>
-              <Tip label="Plan mode — read-only investigation, no edits"><Button variant={planMode ? "primary" : "ghost"} size="sm" className="plan-toggle" aria-pressed={planMode} onClick={() => { setPlanMode((v) => !v); pushToast(planMode ? "Plan mode off" : "Plan mode on — read-only, plan only"); }}><IconPlan /> Plan</Button></Tip>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="perm-trigger" data-mode={permissionMode} aria-label="Permission mode">
-                    {permissionMode === "ask" ? "Ask before changes" : permissionMode === "read_only" ? "Read-only" : permissionMode === "workspace_write" ? "Auto-approve edits" : "Full access"}
+                    <IconShield /> {permissionMode === "ask" ? "Ask before changes" : permissionMode === "read_only" ? "Read-only" : permissionMode === "workspace_write" ? "Auto-approve edits" : "Full access"}
                     <IconChevronDown />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
+                  <DropdownMenuItem checked={planMode} onSelect={() => { setPlanMode((v) => !v); pushToast(planMode ? "Plan mode off" : "Plan mode on — read-only, plan only"); }}>Plan mode</DropdownMenuItem>
                   {([["ask", "Ask before changes"], ["read_only", "Read-only"], ["workspace_write", "Auto-approve edits"], ["full", "Full access"]] as const).map(([v, label]) => (
                     <DropdownMenuItem key={v} checked={permissionMode === v} onSelect={() => void changePermission(v)}>{label}</DropdownMenuItem>
                   ))}
@@ -791,18 +873,19 @@ export default function App() {
                   <DropdownMenuItem onSelect={() => openSettings("models")}>Manage in Settings…</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-              {usage.total_tokens > 0 && <span className="muted usage">{usage.total_tokens} tok</span>}
+              {usage.total_tokens > 0 && <span className="usage-ring" title={`${usage.total_tokens.toLocaleString()} tokens used`}><IconRefresh /></span>}
+              <Tip label="Voice input"><button type="button" className="icon-btn" aria-label="Voice input" onClick={startVoice}><IconMic /></button></Tip>
               {busy
                 ? <Button type="button" variant="primary" size="icon" className="rounded-full send-btn" onClick={() => void cancel()} title="Cancel" aria-label="Cancel"><IconX /></Button>
-                : <Button type="submit" variant="primary" size="icon" className="rounded-full send-btn" title="Send" aria-label="Send"><IconSend /></Button>}
+                : <Button type="submit" variant="primary" size="icon" className={`rounded-full send-btn ${input.trim() ? "" : "dormant"}`} title="Send" aria-label="Send"><IconSend /></Button>}
             </div>
           </form>
           {empty && (
             <div className="chips">
-              <button onClick={() => { setInput("Explain this repository's architecture and key modules."); inputRef.current?.focus(); }}>Repo tour</button>
-              <button onClick={() => { setInput("Find a bug, fix it, and run the tests."); inputRef.current?.focus(); }}>Bug fix</button>
-              <button onClick={() => { setInput("Review the current git changes and summarize them."); inputRef.current?.focus(); }}>Review changes</button>
-              <button onClick={() => { setInput("Create a checkpoint of the current state."); inputRef.current?.focus(); }}>Checkpoint</button>
+              <button onClick={() => { setInput("Summarize this week's progress in this workspace: recent commits, changed files, and open issues."); inputRef.current?.focus(); }}><IconCalendarCheck /> Weekly Summary</button>
+              <button onClick={() => { setInput("Find a bug, fix it, and run the tests."); inputRef.current?.focus(); }}><IconBug /> Error Fix</button>
+              <button onClick={() => { setInput("Create a presentation outline (title + bullets per slide) about this project."); inputRef.current?.focus(); }}><IconPresentation /> PPT Creation</button>
+              <button onClick={() => { setInput("While idle, scan the project for small safe improvements and list them with file references; do not change anything yet."); inputRef.current?.focus(); }}><IconMoon /> Idle-time task</button>
             </div>
           )}
         </div>

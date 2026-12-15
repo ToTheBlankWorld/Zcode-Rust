@@ -54,4 +54,11 @@ export {
   Timer as IconTimer,
   MousePointer2 as IconCursor,
   Share2 as IconShareAlt,
+  Mic as IconMic,
+  Shield as IconShield,
+  ThumbsUp as IconThumbsUp,
+  ThumbsDown as IconThumbsDown,
+  Bug as IconBug,
+  Presentation as IconPresentation,
+  CalendarCheck as IconCalendarCheck,
 } from "lucide-react";

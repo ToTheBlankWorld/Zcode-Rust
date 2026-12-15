@@ -407,6 +407,13 @@ async fn put_settings(
             }
         }
     }
+    if let Some(ignore_cert) = body.values.get("browser_ignore_cert_errors") {
+        if ignore_cert.as_bool() == Some(true) {
+            std::env::set_var("ZCODE_BROWSER_IGNORE_CERTS", "1");
+        } else {
+            std::env::remove_var("ZCODE_BROWSER_IGNORE_CERTS");
+        }
+    }
     if let Some(no_proxy) = body.values.get("no_proxy") {
         let val = no_proxy.as_str().unwrap_or("").trim();
         for key in ["NO_PROXY", "no_proxy"] {

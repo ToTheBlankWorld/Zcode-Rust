@@ -13,7 +13,7 @@ function langFor(path: string): string {
 export default function FileExplorer() {
   const [dir, setDir] = useState("");
   const [entries, setEntries] = useState<string[]>([]);
-  const [preview, setPreview] = useState<{ path: string; text: string; image?: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ path: string; text: string; image?: boolean; html?: boolean } | null>(null);
   const [err, setErr] = useState("");
 
   async function load(path: string) {
@@ -30,6 +30,13 @@ export default function FileExplorer() {
     const rel = dir ? `${dir}/${entry.replace(/\/$/, "")}` : entry.replace(/\/$/, "");
     if (entry.endsWith("/")) { await load(rel); return; }
     if (/\.(png|jpe?g|gif|webp|svg)$/i.test(rel)) { setPreview({ path: rel, text: "", image: true }); return; }
+    if (/\.html?$/i.test(rel) && localStorage.getItem("zcode-browser-open-html") === "1") {
+      try {
+        const r = await api.execTool("read_file", { path: rel });
+        setPreview({ path: rel, text: String(r.result?.content ?? ""), html: true });
+        return;
+      } catch { /* fall through to source preview */ }
+    }
     try {
       const r = await api.execTool("read_file", { path: rel });
       setPreview({ path: rel, text: String(r.result?.content ?? "") });
@@ -59,7 +66,9 @@ export default function FileExplorer() {
             <span>{preview.path}</span>
             <button onClick={() => setPreview(null)}>close</button>
           </div>
-          {preview.image ? (
+          {preview.html ? (
+            <iframe className="file-preview-html" sandbox="" srcDoc={preview.text} title={preview.path} />
+          ) : preview.image ? (
             <img className="file-preview-img" src={`${API_BASE}/api/files/raw?path=${encodeURIComponent(preview.path)}`} alt={preview.path} />
           ) : (
             <pre>{renderCodeLines(preview.text, langFor(preview.path), codeLineNumbersEnabled(), "file")}</pre>

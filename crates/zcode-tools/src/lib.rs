@@ -1227,7 +1227,7 @@ simple_tool!(BrowserFetchTool, "browser_fetch", "Fetch a public http(s) URL and 
         ctx.cancel.check()?;
         ctx.require_bash_args("browser_fetch", &args).await?;
         let url = assert_url_allowed(&arg_str(&args, "url")?, ctx.allow_private_network).await?;
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).danger_accept_invalid_certs(std::env::var("ZCODE_BROWSER_IGNORE_CERTS").map(|v| v == "1").unwrap_or(false)).build()
             .map_err(|e| CoreError::Tool(e.to_string()))?;
         // Manual redirect following with SSRF revalidation on EVERY hop
         // (a public URL must not bounce the fetch onto a private address).

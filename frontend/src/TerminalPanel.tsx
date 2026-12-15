@@ -22,7 +22,7 @@ export default function TerminalPanel() {
     if (!r.ok) { setStatus(`create failed: ${r.status}`); return; }
     const { terminal } = await r.json();
     idRef.current = terminal.id;
-    const term = new Terminal({ cursorBlink: true, fontSize: 12, theme: { background: "#0d1117" } });
+    const term = new Terminal({ cursorBlink: true, fontSize: 12, fontFamily: localStorage.getItem("zcode-terminal-font") || undefined, theme: { background: "#0d1117" } });
     const fit = new FitAddon();
     term.loadAddon(fit);
     termRef.current = term;

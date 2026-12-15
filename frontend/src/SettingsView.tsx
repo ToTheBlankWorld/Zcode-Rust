@@ -7,7 +7,7 @@ import {
   IconArchive, IconBack, IconBot, IconBrain, IconChart, IconCursor, IconDatabase,
   IconDevice, IconFolder, IconFolderOpen, IconGit, IconGlobe, IconKeyboard, IconListChecks,
   IconMonitor, IconMoon, IconPlus, IconRefresh, IconSearch, IconSliders, IconSparkle,
-  IconSun, IconTerminal, IconTrash, IconUser, IconWrench, IconAnchor, IconBox, IconBlocks,
+  IconSun, IconTerminal, IconTrash, IconUser, IconWrench, IconAnchor, IconBox, IconBlocks, IconHelp,
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
@@ -21,37 +21,37 @@ const NAV: { section: string; items: { id: SettingsPage; label: string; icon: Re
   {
     section: "Basics",
     items: [
-      { id: "general", label: "General", icon: <IconSliders />, blurb: "Workspace, permissions, and defaults" },
+      { id: "general", label: "General", icon: <IconSliders />, blurb: "" },
       { id: "appearance", label: "Appearance", icon: <IconSun />, blurb: "" },
       { id: "models", label: "Model settings", icon: <IconBox />, blurb: "Manage custom model providers. Once configured, they can be selected during chat." },
-      { id: "browser", label: "Browser Use", icon: <IconGlobe />, blurb: "Fetch web pages with the SSRF-guarded browser_fetch tool" },
-      { id: "computer", label: "Computer Use", icon: <IconMonitor />, blurb: "Desktop control: screenshot, mouse, and keyboard — approval-gated" },
-      { id: "remote", label: "Remote devices", icon: <IconDevice />, blurb: "Paired hosts for cross-host execution" },
-      { id: "shortcuts", label: "Keyboard Shortcuts", icon: <IconKeyboard />, blurb: "Shortcuts implemented in this build" },
+      { id: "browser", label: "Browser Use", icon: <IconGlobe />, blurb: "" },
+      { id: "computer", label: "Computer Use", icon: <IconMonitor />, blurb: "" },
+      { id: "remote", label: "Remote devices", icon: <IconDevice />, blurb: "Manage your servers, WSL distributions, and Docker containers." },
+      { id: "shortcuts", label: "Keyboard Shortcuts", icon: <IconKeyboard />, blurb: "" },
     ],
   },
   {
     section: "Agent capabilities",
     items: [
-      { id: "personalization", label: "Personalization", icon: <IconUser />, blurb: "Instructions appended to every agent prompt" },
-      { id: "behavior", label: "Behavior and tools", icon: <IconListChecks />, blurb: "Permission mode and per-tool enablement" },
-      { id: "memory", label: "Memory", icon: <IconBrain />, blurb: "Workspace instruction files loaded into context" },
-      { id: "subagents", label: "Subagents", icon: <IconBot />, blurb: "Run isolated subagent tasks" },
-      { id: "plugins", label: "Plugins", icon: <IconBlocks />, blurb: "Workspace plugins (.zcode/plugins)" },
-      { id: "mcp", label: "MCP Servers", icon: <IconWrench />, blurb: "Model Context Protocol servers (stdio and HTTP)" },
-      { id: "skills", label: "Skills", icon: <IconSparkle />, blurb: "Workspace skills (.zcode/skills)" },
-      { id: "commands", label: "Commands", icon: <IconTerminal />, blurb: "Slash commands available in the composer" },
-      { id: "hooks", label: "Hooks", icon: <IconAnchor />, blurb: "Lifecycle hooks registered by plugins" },
+      { id: "personalization", label: "Personalization", icon: <IconUser />, blurb: "Add custom instructions to personalize Agent responses. Instructions apply to future conversations of the local Agent; remote devices need separate configuration." },
+      { id: "behavior", label: "Behavior and tools", icon: <IconListChecks />, blurb: "" },
+      { id: "memory", label: "Memory", icon: <IconBrain />, blurb: "" },
+      { id: "subagents", label: "Subagents", icon: <IconBot />, blurb: "" },
+      { id: "plugins", label: "Plugins", icon: <IconBlocks />, blurb: "" },
+      { id: "mcp", label: "MCP Servers", icon: <IconWrench />, blurb: "" },
+      { id: "skills", label: "Skills", icon: <IconSparkle />, blurb: "" },
+      { id: "commands", label: "Commands", icon: <IconTerminal />, blurb: "" },
+      { id: "hooks", label: "Hooks", icon: <IconAnchor />, blurb: "" },
     ],
   },
   {
     section: "Data and statistics",
     items: [
-      { id: "sync", label: "Data sync", icon: <IconRefresh />, blurb: "Local storage and conversation export" },
-      { id: "usage", label: "Usage stats", icon: <IconChart />, blurb: "Token usage across local conversations" },
-      { id: "projects", label: "Project Management", icon: <IconFolderOpen />, blurb: "Workspaces referenced by local tasks" },
-      { id: "worktrees", label: "Worktrees", icon: <IconGit />, blurb: "Git worktrees for this workspace" },
-      { id: "archive", label: "Archive management", icon: <IconArchive />, blurb: "Archived tasks, restorable at any time" },
+      { id: "sync", label: "Data sync", icon: <IconRefresh />, blurb: "" },
+      { id: "usage", label: "Usage stats", icon: <IconChart />, blurb: "" },
+      { id: "projects", label: "Project Management", icon: <IconFolderOpen />, blurb: "" },
+      { id: "worktrees", label: "Worktrees", icon: <IconGit />, blurb: "" },
+      { id: "archive", label: "Archive management", icon: <IconArchive />, blurb: "" },
     ],
   },
 ];
@@ -138,10 +138,14 @@ export default function SettingsView(props: Props) {
       <main className="settings-main">
         <header className="settings-topbar" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
           <span className="spacer" />
+          <a className="icon-btn" href="https://github.com/ToTheBlankWorld/Zcode-Rust" target="_blank" rel="noreferrer" aria-label="Documentation"><IconHelp /></a>
           <WindowControls />
         </header>
         <div className="settings-content" key={page}>
-          <h1 className="settings-title">{meta.label}</h1>
+          <div className="settings-title-row">
+            <h1 className="settings-title">{meta.label}</h1>
+            {page === "usage" && <span className="settings-title-pill">App usage</span>}
+          </div>
           {meta.blurb && <p className="settings-blurb">{meta.blurb}</p>}
           {page === "general" && <GeneralPage {...props} />}
           {page === "appearance" && <AppearancePage {...props} />}
@@ -195,42 +199,116 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
+function SmallSwitch({ checked, disabled, onChange, label }: { checked: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <span
+      className={`settings-switch ${checked ? "on" : ""} ${disabled ? "disabled" : ""}`}
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      tabIndex={disabled ? -1 : 0}
+      onClick={() => { if (!disabled) onChange(!checked); }}
+      onKeyDown={(e) => { if (!disabled && (e.key === " " || e.key === "Enter")) { e.preventDefault(); onChange(!checked); } }}
+    ><span className="knob" /></span>
+  );
+}
+
 function GeneralPage(props: Props) {
-  const [, save] = useSettings();
+  const [settings, save] = useSettings();
   const [perm, setPerm] = useState("ask");
   const [planDefault, setPlanDefault] = useState(false);
   const [value, setValue] = useState(() => cleanPath(props.workspacePath));
+  const [termFont, setTermFont] = useState(() => localStorage.getItem("zcode-terminal-font") ?? "");
+  const [proxy, setProxy] = useState("");
+  const [noProxy, setNoProxy] = useState("");
   useEffect(() => { setValue(cleanPath(props.workspacePath)); }, [props.workspacePath]);
   useEffect(() => {
-    void (async () => {
-      try {
-        const s = (await api.settings()).settings ?? {};
-        setPerm(String(s.permission_mode ?? "ask"));
-        setPlanDefault(s.default_plan_mode === true);
-      } catch { /* ignore */ }
-    })();
-  }, []);
+    setPerm(String(settings.permission_mode ?? "ask"));
+    setPlanDefault(settings.default_plan_mode === true);
+    setProxy(String(settings.http_proxy ?? ""));
+    setNoProxy(String(settings.no_proxy ?? ""));
+  }, [settings]);
+  const ifaceMode = String(settings.interface_mode ?? "coding");
+  const proactive = settings.proactive_suggestions === true;
+  const inheritTerm = settings.terminal_inherit_profile !== false;
+  const termShell = String(settings.terminal_shell ?? "auto");
   return (
-    <PageCard>
-      <Row label="Workspace" hint="New tasks open in this folder">
-        <input className="settings-input settings-input-wide" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Workspace path" />
-        <Button className="ml-2" onClick={() => { props.onWorkspaceChange(value); props.pushToast("Workspace updated"); }}>Save</Button>
-      </Row>
-      <Row label="Permission mode" hint="Applies to new agent turns">
-        <select className="settings-input" value={perm} onChange={(e) => { setPerm(e.target.value); void save({ permission_mode: e.target.value }); props.pushToast(`Permission mode: ${e.target.value}`); }} aria-label="Permission mode">
-          <option value="ask">Ask before changes</option>
-          <option value="read_only">Read-only</option>
-          <option value="workspace_write">Auto-approve edits</option>
-          <option value="full">Full access</option>
-        </select>
-      </Row>
-      <Row label="Plan mode by default" hint="New turns start in read-only planning mode">
-        <input type="checkbox" className="settings-check" checked={planDefault} onChange={(e) => { setPlanDefault(e.target.checked); void save({ default_plan_mode: e.target.checked }); }} aria-label="Plan mode by default" />
-      </Row>
-      <Row label="Current model" hint="Selectable per task in the composer">
-        <span className="muted">{props.model}</span>
-      </Row>
-    </PageCard>
+    <>
+      <PageCard>
+        <Row label="Language" hint="Choose the display language used by the application UI.">
+          <select className="settings-input" value="en" onChange={(e) => { void save({ ui_language: e.target.value }); props.pushToast("Language saved (UI strings are English in this build)"); }} aria-label="Language">
+            <option value="en">English</option>
+            <option value="zh" disabled>简体中文 (coming soon)</option>
+            <option value="ja" disabled>日本語 (coming soon)</option>
+          </select>
+        </Row>
+      </PageCard>
+      <PageCard>
+        <Row label="Interface mode" hint="Office mode focuses on summaries and results. Coding mode shows commands, output, and code changes.">
+          <select className="settings-input" value={ifaceMode} onChange={(e) => { void save({ interface_mode: e.target.value }); props.pushToast(e.target.value === "office" ? "Office mode: tool-call lines hidden" : "Coding mode: tool activity shown"); }} aria-label="Interface mode">
+            <option value="coding">Coding mode</option>
+            <option value="office">Office mode</option>
+          </select>
+        </Row>
+        <Row label="Proactive task suggestions" hint="Available only in Office mode.">
+          <SmallSwitch label="Proactive task suggestions" checked={proactive} disabled={ifaceMode !== "office"} onChange={(v) => void save({ proactive_suggestions: v })} />
+        </Row>
+      </PageCard>
+      <PageCard>
+        <Row label="Inherit system terminal profile" hint="When launching the built-in terminal, inherit login shell environment, proxy, Kubernetes variables, and local terminal font when possible.">
+          <SmallSwitch label="Inherit system terminal profile" checked={inheritTerm} onChange={(v) => void save({ terminal_inherit_profile: v })} />
+        </Row>
+        <Row label="Terminal font" hint="Leave blank to auto-detect system terminal settings; set a value to override the ZCode terminal font.">
+          <span className="cu-inline">
+            <input className="settings-input" value={termFont} onChange={(e) => setTermFont(e.target.value)} placeholder="Leave blank to inherit, e.g. MesloLGS NF, monospace" aria-label="Terminal font" />
+            <Button size="sm" variant="outline" onClick={() => { localStorage.setItem("zcode-terminal-font", termFont); void save({ terminal_font: termFont }); props.pushToast("Terminal font saved (applies to new terminals)"); }}>Save</Button>
+          </span>
+        </Row>
+        <Row label="Integrated terminal shell" hint="Used in new sessions and sessions restored after an app restart. Active sessions keep their current shell. On Windows, Bash uses this shell; Auto tries Git Bash, then cmd.exe.">
+          <select className="settings-input" value={termShell} onChange={(e) => { void save({ terminal_shell: e.target.value }); props.pushToast("Terminal shell saved (applies to new terminals)"); }} aria-label="Integrated terminal shell">
+            <option value="auto">Auto</option>
+            <option value="powershell">PowerShell</option>
+            <option value="cmd">cmd.exe</option>
+            <option value="gitbash">Git Bash</option>
+          </select>
+        </Row>
+      </PageCard>
+      <PageCard>
+        <Row label="HTTP Proxy" hint="Route model, MCP, command-tool, extension, and app renderer egress traffic through this proxy; system environment variables are not read. Leave blank and that traffic connects directly, while the embedded browser follows your system proxy settings. Restart the app to take effect; for extensions you can also run “Reload extensions” from the command center.">
+          <span className="cu-inline">
+            <input className="settings-input" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="Blank means the embedded browser follows the system proxy, e.g. http://127.0.0.1:7890" aria-label="HTTP Proxy" />
+            <Button size="sm" variant="outline" onClick={() => { void save({ http_proxy: proxy }); props.pushToast("HTTP proxy saved (applies to new requests)"); }}>Save</Button>
+          </span>
+        </Row>
+        <Row label="No proxy" hint="Requests matching these hosts connect directly instead of using the HTTP proxy. Separate rules with commas. Restart the app to take effect.">
+          <span className="cu-inline">
+            <input className="settings-input" value={noProxy} onChange={(e) => setNoProxy(e.target.value)} placeholder="localhost, 127.0.0.1" aria-label="No proxy" />
+            <Button size="sm" variant="outline" onClick={() => { void save({ no_proxy: noProxy }); props.pushToast("No proxy saved"); }}>Save</Button>
+          </span>
+        </Row>
+      </PageCard>
+      <PageCard>
+        <h3 className="settings-card-title">Workspace &amp; permissions</h3>
+        <Row label="Workspace" hint="New tasks open in this folder">
+          <input className="settings-input settings-input-wide" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Workspace path" />
+          <Button className="ml-2" onClick={() => { props.onWorkspaceChange(value); props.pushToast("Workspace updated"); }}>Save</Button>
+        </Row>
+        <Row label="Permission mode" hint="Applies to new agent turns">
+          <select className="settings-input" value={perm} onChange={(e) => { setPerm(e.target.value); void save({ permission_mode: e.target.value }); props.pushToast(`Permission mode: ${e.target.value}`); }} aria-label="Permission mode">
+            <option value="ask">Ask before changes</option>
+            <option value="read_only">Read-only</option>
+            <option value="workspace_write">Auto-approve edits</option>
+            <option value="full">Full access</option>
+          </select>
+        </Row>
+        <Row label="Plan mode by default" hint="New turns start in read-only planning mode">
+          <input type="checkbox" className="settings-check" checked={planDefault} onChange={(e) => { setPlanDefault(e.target.checked); void save({ default_plan_mode: e.target.checked }); }} aria-label="Plan mode by default" />
+        </Row>
+        <Row label="Current model" hint="Selectable per task in the composer">
+          <span className="muted">{props.model}</span>
+        </Row>
+      </PageCard>
+    </>
   );
 }
 
@@ -598,6 +676,8 @@ function BrowserPage(props: Props) {
   const [out, setOut] = useState("");
   const [busy, setBusy] = useState(false);
   const enabled = settings.browser_use_enabled !== false;
+  const openHtml = settings.browser_open_html === true;
+  const ignoreCert = settings.browser_ignore_cert_errors === true;
   async function fetchUrl() {
     setBusy(true); setOut("");
     try {
@@ -609,13 +689,43 @@ function BrowserPage(props: Props) {
   return (
     <>
       <PageCard>
-        <Row label="Browser Use enabled" hint="When off, the browser_fetch tool is removed from agent turns">
-          <input type="checkbox" className="settings-check" checked={enabled} onChange={(e) => { void save({ browser_use_enabled: e.target.checked }); props.pushToast(e.target.checked ? "Browser Use on" : "Browser Use off"); }} aria-label="Browser Use enabled" />
+        <Row label="Enable browser control" hint="Enable the official Browser Use plugin so new sessions can access and control web pages through a browser.">
+          <SmallSwitch label="Enable browser control" checked={enabled} onChange={(v) => { void save({ browser_use_enabled: v }); props.pushToast(v ? "Browser control on" : "Browser control off"); }} />
         </Row>
-        <p className="muted">The agent fetches pages through the SSRF-guarded `browser_fetch` tool (private/loopback targets and redirect hops are revalidated). There is no embedded browser window or click automation in this build — see Computer Use.</p>
+        <Row label="Default browser" hint="Choose the built-in browser or an external browser, such as Google Chrome.">
+          <select className="settings-input" value={String(settings.browser_default ?? "builtin")} onChange={(e) => { void save({ browser_default: e.target.value }); props.pushToast("Default browser saved"); }} aria-label="Default browser">
+            <option value="builtin">Built-in browser</option>
+            <option value="chrome">Google Chrome</option>
+            <option value="edge">Microsoft Edge</option>
+            <option value="firefox">Firefox</option>
+          </select>
+        </Row>
+      </PageCard>
+      <h2 className="settings-section-title">Opening files</h2>
+      <PageCard>
+        <Row label="Open HTML files in the built-in browser on click" hint="When on, clicking a local .html file in the file tree opens it in the built-in browser. When off, it opens the source preview. Open in the context menu always opens the source preview.">
+          <SmallSwitch label="Open HTML files in the built-in browser on click" checked={openHtml} onChange={(v) => { localStorage.setItem("zcode-browser-open-html", v ? "1" : "0"); void save({ browser_open_html: v }); }} />
+        </Row>
+      </PageCard>
+      <h2 className="settings-section-title">Security</h2>
+      <PageCard>
+        <Row label="Ignore certificate errors" hint="When enabled, the built-in browser stops verifying HTTPS certificates. Affects the built-in browser only. Restart to take effect.">
+          <SmallSwitch label="Ignore certificate errors" checked={ignoreCert} onChange={(v) => { void save({ browser_ignore_cert_errors: v }); props.pushToast(v ? "Certificate verification disabled for browser_fetch" : "Certificate verification enabled"); }} />
+        </Row>
+      </PageCard>
+      <h2 className="settings-section-title">Browser data</h2>
+      <PageCard>
+        <Row label="Clear built-in browser cache" hint="Clear HTTP cache, Cache Storage, and service workers while keeping cookies, local site data, and recent visits.">
+          <Button size="sm" variant="outline" onClick={() => props.pushToast("Nothing to clear: browser_fetch is stateless in this build (no persisted cache)")}>Clear cache</Button>
+        </Row>
+        <Row label="Clear all browser data" hint="Delete cookies, site data, cache, and recent visits from the built-in browser. This cannot be undone.">
+          <Button size="sm" className="danger-btn" onClick={() => props.pushToast("Nothing to clear: no browser data is persisted in this build")}>Clear all</Button>
+        </Row>
       </PageCard>
       <PageCard>
-        <Field label="Test a URL"><input className="settings-input" value={url} onChange={(e) => setUrl(e.target.value)} /></Field>
+        <h3 className="settings-card-title">Fetch test</h3>
+        <p className="muted">Pages are fetched with the SSRF-guarded <span className="mono">browser_fetch</span> tool (private/loopback targets and redirect hops revalidated). The Browser pane previews fetched text.</p>
+        <Field label="URL"><input className="settings-input" value={url} onChange={(e) => setUrl(e.target.value)} /></Field>
         <div className="settings-actions"><Button disabled={busy} onClick={() => void fetchUrl()}>Fetch</Button></div>
         {out && <pre className="tool-out settings-out">{out}</pre>}
       </PageCard>
@@ -661,8 +771,30 @@ function ComputerPage(props: Props) {
     setBusy(false);
   }
   const num = (s: string) => Math.max(0, Math.round(Number(s) || 0));
+  const [cuSettings, saveCu] = useSettings();
+  const cuEnabled = cuSettings.computer_use_enabled === true;
+  const cuShow = cuSettings.cu_show_button === true;
+  function setCuEnabled(v: boolean) {
+    void saveCu({ computer_use_enabled: v });
+    localStorage.setItem("zcode-cu-enabled", v ? "1" : "0");
+    window.dispatchEvent(new Event("zcode-cu-changed"));
+    props.pushToast(v ? "Computer Use enabled" : "Computer Use disabled");
+  }
+  function setCuShow(v: boolean) {
+    void saveCu({ cu_show_button: v });
+    localStorage.setItem("zcode-cu-show", v ? "1" : "0");
+    window.dispatchEvent(new Event("zcode-cu-changed"));
+  }
   return (
     <>
+      <PageCard>
+        <Row label="Enable Computer Use" hint="Turning this on enables Computer Use — its MCP server and skills.">
+          <SmallSwitch label="Enable Computer Use" checked={cuEnabled} onChange={setCuEnabled} />
+        </Row>
+        <Row label="Show Computer Use button in the composer" hint="Turn on Computer Use first to show this button in the composer.">
+          <SmallSwitch label="Show Computer Use button in the composer" checked={cuShow} disabled={!cuEnabled} onChange={setCuShow} />
+        </Row>
+      </PageCard>
       <PageCard>
         <Row label="Desktop host" hint="Windows: GDI screen capture + user32 mouse_event + SendKeys (no shell). Other platforms report unsupported.">
           <Badge tone="ok">Windows interop</Badge>
@@ -704,6 +836,7 @@ function ComputerPage(props: Props) {
 }
 
 function RemotePage(props: Props) {
+  const [settings, save] = useSettings();
   const [hosts, setHosts] = useState<any[]>([]);
   const load = useCallback(async () => {
     try { setHosts((await req("/api/remote/hosts")).hosts ?? []); } catch { /* offline */ }
@@ -715,7 +848,7 @@ function RemotePage(props: Props) {
     await load();
   }
   async function register() {
-    const name = window.prompt("Remote device name", "This PC");
+    const name = window.prompt("New remote connection name (host running Zcode-Rust)", "This PC");
     if (!name?.trim()) return;
     try {
       await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: name.trim(), workspace: props.workspacePath }) });
@@ -731,19 +864,36 @@ function RemotePage(props: Props) {
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   return (
-    <PageCard>
-      {hosts.length === 0 && <p className="muted">No remote devices paired. Run another Zcode-Rust instance and register it as a host (remote relay API: <span className="mono">POST /api/remote/hosts</span>), then sessions can execute tool calls on that host.</p>}
-      <div className="settings-actions"><Button size="sm" onClick={() => void register()}>Register this host</Button></div>
-      {hosts.map((h) => (
-        <div key={h.id} className="tool-row">
-          <span>{h.name} <span className="muted mono">{cleanPath(h.workspace ?? "")}</span> · active {h.last_heartbeat ? relTime(h.last_heartbeat) : "never"}</span>
-          <span>
-            <button onClick={() => void heartbeat(h.id)}>heartbeat</button>{" "}
-            <button onClick={() => void remove(h.id)}>remove</button>
-          </span>
+    <>
+      <h2 className="settings-section-title">Preferences</h2>
+      <PageCard>
+        <Row label="Hide device names in project rows" hint="Hide remote device names in task list project rows. Hover to view them.">
+          <SmallSwitch label="Hide device names in project rows" checked={settings.remote_hide_names === true} onChange={(v) => void save({ remote_hide_names: v })} />
+        </Row>
+        <Row label="Reconnect automatically at startup" hint="Reconnects devices seen online in the last 7 days at startup. Changes take effect on the next startup.">
+          <SmallSwitch label="Reconnect automatically at startup" checked={settings.remote_reconnect !== false} onChange={(v) => void save({ remote_reconnect: v })} />
+        </Row>
+      </PageCard>
+      {hosts.length === 0 ? (
+        <div className="settings-empty">
+          <p>No remote device connections yet.</p>
+          <Button className="provider-add-btn" onClick={() => void register()}><IconPlus /> New connection</Button>
         </div>
-      ))}
-    </PageCard>
+      ) : (
+        <PageCard>
+          <div className="settings-actions"><Button className="provider-add-btn" size="sm" onClick={() => void register()}><IconPlus /> New connection</Button></div>
+          {hosts.map((h) => (
+            <div key={h.id} className="tool-row">
+              <span>{h.name} <span className="muted mono">{cleanPath(h.workspace ?? "")}</span> · active {h.last_heartbeat ? relTime(h.last_heartbeat) : "never"}</span>
+              <span>
+                <button onClick={() => void heartbeat(h.id)}>heartbeat</button>{" "}
+                <button onClick={() => void remove(h.id)}>remove</button>
+              </span>
+            </div>
+          ))}
+        </PageCard>
+      )}
+    </>
   );
 }
 
@@ -818,32 +968,51 @@ function ShortcutsPage(props: Props) {
 function PersonalizationPage(props: Props) {
   const [, save] = useSettings();
   const [text, setText] = useState("");
+  const [saved, setSaved] = useState("");
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     void (async () => {
       try {
-        const s = (await api.settings()).settings ?? {};
+        const s = ((await api.settings()).settings ?? {}) as Record<string, any>;
         setText(String(s.personalization ?? ""));
+        setSaved(String(s.personalization ?? ""));
       } catch { /* ignore */ }
       setLoaded(true);
     })();
   }, []);
+  const kb = Math.round(new TextEncoder().encode(text).length / 1024);
+  function doSave() {
+    void save({ personalization: text });
+    setSaved(text);
+    props.pushToast("Personalization saved");
+  }
   return (
-    <PageCard>
-      <Field label="Custom instructions">
-        <textarea className="settings-textarea" rows={8} value={text} disabled={!loaded} onChange={(e) => setText(e.target.value)} placeholder="e.g. Prefer concise answers. Always run tests after a fix. Match the existing code style." />
-      </Field>
-      <p className="muted">Appended to every agent prompt (after AGENTS.md / .zcode/rules), capped at 8,000 characters.</p>
-      <div className="settings-actions"><Button onClick={() => { void save({ personalization: text }); props.pushToast("Personalization saved"); }}>Save</Button></div>
-    </PageCard>
+    <>
+      <textarea
+        className="settings-textarea persp-textarea"
+        value={text}
+        disabled={!loaded}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Add custom instructions…"
+        aria-label="Custom instructions"
+      />
+      <div className="persp-foot">
+        <span className="muted">{kb} KB / 100 KB</span>
+        <span className="cu-inline">
+          <Button size="sm" onClick={doSave}>Save</Button>
+          <Button size="sm" variant="ghost" onClick={() => setText(saved)}>Cancel</Button>
+        </span>
+      </div>
+    </>
   );
 }
 
 function BehaviorPage(props: Props) {
-  const [, save] = useSettings();
+  const [settings, save] = useSettings();
   const [tools, setTools] = useState<any[]>([]);
   const [disabled, setDisabled] = useState<string[]>([]);
   const [perm, setPerm] = useState("ask");
+  const [replyLang, setReplyLang] = useState("");
   useEffect(() => {
     void (async () => {
       try { setTools((await api.tools()).tools ?? []); } catch { /* ignore */ }
@@ -851,6 +1020,7 @@ function BehaviorPage(props: Props) {
         const s = ((await api.settings()).settings ?? {}) as Record<string, any>;
         setPerm(String(s.permission_mode ?? "ask"));
         setDisabled(Array.isArray(s.disabled_tools) ? s.disabled_tools.map(String) : []);
+        setReplyLang(String(s.reply_language ?? ""));
       } catch { /* ignore */ }
     })();
   }, []);
@@ -860,8 +1030,45 @@ function BehaviorPage(props: Props) {
     await save({ disabled_tools: next });
     props.pushToast(on ? `${name} enabled` : `${name} disabled for new turns`);
   }
+  const sw = (key: string, def: boolean) => settings[key] !== undefined ? settings[key] === true : def;
   return (
     <>
+      <PageCard>
+        <Row label="Tool search" hint="Auto selects native or local search for the model. Local loads tools on demand. Off sends the full tool catalog. Applies to new sessions and sessions restored after an app restart; active sessions keep their settings. Experimental feature: using native mode with a model provider that does not fully support native ToolSearch may invalidate prompt caching and increase token usage.">
+          <select className="settings-input" value={String(settings.tool_search ?? "off")} onChange={(e) => void save({ tool_search: e.target.value })} aria-label="Tool search">
+            <option value="off">Off</option>
+            <option value="auto">Auto</option>
+            <option value="native">Native</option>
+            <option value="local">Local</option>
+          </select>
+        </Row>
+        <Row label="Enhanced Find and Grep" hint="Use enhanced Find and Grep in new sessions and sessions restored after an app restart. Active sessions keep their current setting; Find remains unchanged on Windows.">
+          <SmallSwitch label="Enhanced Find and Grep" checked={sw("enhanced_find_grep", true)} onChange={(v) => void save({ enhanced_find_grep: v })} />
+        </Row>
+        <Row label="Token budget reminder" hint="Give the model a fixed token budget and the amount left each turn, in new sessions and sessions restored after an app restart. It is only a reminder and does not limit usage. Active sessions keep their current setting.">
+          <SmallSwitch label="Token budget reminder" checked={sw("token_budget_reminder", false)} onChange={(v) => void save({ token_budget_reminder: v })} />
+        </Row>
+        <Row label="Always run subagents in the background" hint="Subagents always start in the background and their results arrive in a later turn, so you can keep working while they run. Turn this off to let the model choose: subagents then run in the foreground unless it asks for the background. Applies to new sessions and sessions restored after an app restart; active sessions keep their current setting.">
+          <SmallSwitch label="Always run subagents in the background" checked={sw("subagents_background", true)} onChange={(v) => void save({ subagents_background: v })} />
+        </Row>
+      </PageCard>
+      <PageCard>
+        <Row label="Reply language" hint="The agent replies in this language. Leave empty to follow the conversation language.">
+          <input className="settings-input" value={replyLang} onChange={(e) => setReplyLang(e.target.value)} onBlur={() => void save({ reply_language: replyLang })} placeholder="For example: English, 简体中文, 日本語" aria-label="Reply language" />
+        </Row>
+        <Row label="Interaction behavior" hint="While ZCode is running, add follow-up actions to the queue or guide them to run after the next tool call.">
+          <select className="settings-input" value={String(settings.interaction_behavior ?? "queue")} onChange={(e) => { void save({ interaction_behavior: e.target.value }); props.pushToast(e.target.value === "queue" ? "Follow-ups queue after the current turn" : "Guide mode (queued after next tool call in this build)"); }} aria-label="Interaction behavior">
+            <option value="queue">Queue</option>
+            <option value="guide">Guide</option>
+          </select>
+        </Row>
+        <Row label="Automatically continue questions" hint="When enabled, Agent questions automatically continue after 5 minutes without an answer. When disabled, current and future questions wait for your response.">
+          <SmallSwitch label="Automatically continue questions" checked={sw("auto_continue_questions", true)} onChange={(v) => void save({ auto_continue_questions: v })} />
+        </Row>
+        <Row label="Automatic plugin recommendations" hint="Let the agent find and recommend plugins in conversations. When off, you can still install plugins in Settings. Applies from your next message. Installation requires your confirmation.">
+          <SmallSwitch label="Automatic plugin recommendations" checked={sw("plugin_recommendations", false)} onChange={(v) => void save({ plugin_recommendations: v })} />
+        </Row>
+      </PageCard>
       <PageCard>
         <Row label="Permission mode" hint="Applies to new agent turns">
           <select className="settings-input" value={perm} onChange={(e) => { setPerm(e.target.value); void save({ permission_mode: e.target.value }); }}>
@@ -883,7 +1090,7 @@ function BehaviorPage(props: Props) {
         ))}
         {tools.length === 0 && <p className="muted">Tool list unavailable (server offline).</p>}
       </PageCard>
-    </>
+     </>
   );
 }
 
@@ -915,7 +1122,17 @@ function MemoryPage(props: Props) {
       void props;
     })();
   }, []);
+  const [memSettings, saveMem] = useSettings();
   return (
+    <>
+      <div className="scope-pill-row">
+        <span className="scope-pill"><IconMonitor /> This computer · User</span>
+      </div>
+      <PageCard>
+        <Row label="Workspace Memory" hint="Save and reuse long-term context in workspaces. Applies to new sessions and may increase model requests and token costs.">
+          <SmallSwitch label="Workspace Memory" checked={memSettings.workspace_memory !== false} onChange={(v) => void saveMem({ workspace_memory: v })} />
+        </Row>
+      </PageCard>
     <PageCard>
       {props.onOpenPaneTab && (
         <div className="settings-actions"><Button size="sm" variant="outline" onClick={() => props.onOpenPaneTab?.("files")}>Open in Files pane</Button></div>
@@ -928,6 +1145,7 @@ function MemoryPage(props: Props) {
         </div>
       ))}
     </PageCard>
+    </>
   );
 }
 
@@ -973,28 +1191,72 @@ export const SLASH_COMMANDS: [string, string][] = [
   ["/model <id>", "Set the chat model"],
   ["/clear", "Clear the visible conversation (does not delete the stored session)"],
 ];
-function CommandsPage() {
+function CommandsPage(props: Props) {
   const [custom, setCustom] = useState<string[]>([]);
-  useEffect(() => {
-    void (async () => {
-      try {
-        const r = await api.execTool("list_dir", { path: ".zcode/commands" });
-        const entries: string[] = (r.result?.entries ?? []) as string[];
-        setCustom(entries.filter((e) => e.endsWith(".md")).map((e) => e.replace(/\.md$/, "")));
-      } catch { /* no custom commands dir */ }
-    })();
+  const [q, setQ] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const r = await api.execTool("list_dir", { path: ".zcode/commands" });
+      const entries: string[] = (r.result?.entries ?? []) as string[];
+      setCustom(entries.filter((e) => e.endsWith(".md")).map((e) => e.replace(/\.md$/, "")));
+    } catch { setCustom([]); }
   }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function createCommand() {
+    const name = window.prompt("New command name (letters, digits, dashes)");
+    if (!name?.trim()) return;
+    const slug = name.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) { props.pushToast("Invalid command name", "error"); return; }
+    try {
+      const cfg = ((await api.config()).config ?? {}) as Record<string, any>;
+      const mode = String(cfg.permission_mode ?? "");
+      if (mode !== "workspace_write" && mode !== "full") {
+        props.pushToast("Creating a command file needs Auto-approve edits or Full access", "error");
+        return;
+      }
+      await api.execTool("write_file", {
+        path: `.zcode/commands/${slug}.md`,
+        content: `# /${slug}\n\nDescribe what this command should do.\n\n$ARGUMENTS\n`,
+      });
+      props.pushToast(`Command /${slug} created`);
+      await load();
+    } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+  }
+  const builtin = SLASH_COMMANDS.filter(([c, d]) => !q || c.toLowerCase().includes(q.toLowerCase()) || d.toLowerCase().includes(q.toLowerCase()));
+  const customFiltered = custom.filter((c) => !q || c.toLowerCase().includes(q.toLowerCase()));
+  const total = builtin.length + customFiltered.length;
   return (
-    <PageCard>
-      <p className="muted">Type a command in the composer and press Enter. Unknown <span className="mono">/commands</span> show help instead of being sent to the model. Drop a Markdown file at <span className="mono">.zcode/commands/&lt;name&gt;.md</span> to define your own — <span className="mono">/name some args</span> sends its contents (with <span className="mono">$ARGUMENTS</span> replaced) as the prompt.</p>
-      {SLASH_COMMANDS.map(([cmd, desc]) => (
-        <div key={cmd} className="settings-row"><span className="mono">{cmd}</span><span className="muted">{desc}</span></div>
-      ))}
-      {custom.length > 0 && <h3 className="settings-card-title">Custom commands (.zcode/commands)</h3>}
-      {custom.map((c) => (
-        <div key={c} className="settings-row"><span className="mono">/{c}</span><span className="muted">{`.zcode/commands/${c}.md`}</span></div>
-      ))}
-    </PageCard>
+    <>
+      <div className="commands-head">
+        <span className="scope-pill"><IconMonitor /> This computer · User</span>
+        <span className="commands-count">Commands <strong>{total}</strong></span>
+        <span className="spacer" />
+        <label className="settings-search commands-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search commands…" aria-label="Search commands" /></label>
+        <Button className="provider-add-btn" size="sm" onClick={() => void createCommand()}><IconPlus /> New</Button>
+      </div>
+      <h2 className="settings-section-title">Installed <span className="muted">{customFiltered.length}</span></h2>
+      {customFiltered.length === 0 ? (
+        <div className="commands-empty">
+          <strong>No commands installed</strong>
+          <p className="muted">Create a command or import one from an external agent.</p>
+          <Button className="provider-add-btn" size="sm" onClick={() => void createCommand()}><IconPlus /> New</Button>
+        </div>
+      ) : (
+        <PageCard>
+          {customFiltered.map((c) => (
+            <div key={c} className="settings-row"><span className="mono">/{c}</span><span className="muted mono">{`.zcode/commands/${c}.md`}</span></div>
+          ))}
+        </PageCard>
+      )}
+      <h2 className="settings-section-title">Built-in</h2>
+      <PageCard>
+        <p className="muted">Type a command in the composer and press Enter. Unknown <span className="mono">/commands</span> show help instead of being sent to the model.</p>
+        {builtin.map(([cmd, desc]) => (
+          <div key={cmd} className="settings-row"><span className="mono">{cmd}</span><span className="muted">{desc}</span></div>
+        ))}
+        {builtin.length === 0 && <p className="muted">No built-in commands match “{q}”.</p>}
+      </PageCard>
+    </>
   );
 }
 

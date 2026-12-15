@@ -675,3 +675,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .pane-body .file-row { background: transparent; border: 0; border-radius: 7px; box-shadow: none; }
 .pane-body .file-row:hover { background: var(--surface-hover); filter: none; }
 button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, transparent); }
+
+/* settings parity round: title row, scopes, switches, personalization, commands */
+.settings-title-row { display: flex; align-items: center; gap: 12px; }
+.settings-title-pill { background: var(--surface-hover); border: 1px solid var(--border); color: var(--dim); border-radius: 99px; padding: 3px 12px; font-size: 12px; font-weight: 550; }
+.settings-switch.disabled { opacity: .45; cursor: not-allowed; }
+.scope-pill-row { margin-bottom: 14px; }
+.scope-pill { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border); border-radius: 99px; padding: 5px 12px; font-size: 12.5px; color: var(--text); background: var(--surface); }
+.scope-pill svg { width: 14px; height: 14px; color: var(--dim); }
+.persp-textarea { min-height: 260px; margin-top: 4px; }
+.persp-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.danger-btn { background: #e5534b !important; color: #fff !important; border-color: transparent !important; }
+.danger-btn:hover { background: #cf4239 !important; }
+.settings-empty { text-align: center; padding: 48px 20px; color: var(--dim); }
+.settings-empty p { margin: 0 0 16px; font-size: 13px; }
+.commands-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
+.commands-count { color: var(--dim); font-size: 13px; }
+.commands-search { margin-bottom: 0; width: 230px; }
+.commands-empty { border: 1px dashed var(--border); border-radius: 12px; padding: 36px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 16px; }
+.commands-empty p { margin: 0; font-size: 12.5px; }
+.file-preview-html { display: block; width: calc(100% - 20px); height: 420px; margin: 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }

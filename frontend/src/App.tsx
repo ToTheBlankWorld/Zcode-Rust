@@ -1229,8 +1229,8 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand-row" onMouseDown={headerDragStart} onDoubleClick={headerDragDoubleClick}>
           <img className="logo-img" src="icon.png" alt="Zcode-Rust" />
-          <button className="icon-btn" onClick={goBack} disabled={histIdx <= 0} title="Back"><IconChevronLeft /></button>
-          <button className="icon-btn" onClick={goForward} disabled={histIdx >= hist.length - 1} title="Forward"><IconChevronRight /></button>
+          <button className="icon-btn" onClick={goBack} disabled={histIdx <= 0} title="Back" aria-label="Back"><IconChevronLeft /></button>
+          <button className="icon-btn" onClick={goForward} disabled={histIdx >= hist.length - 1} title="Forward" aria-label="Forward"><IconChevronRight /></button>
           <Tip label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}><button className="icon-btn" aria-label="Toggle sidebar" onClick={() => { const v = !sidebarCollapsed; setSidebarCollapsed(v); localStorage.setItem("zcode-sidebar", v ? "collapsed" : "expanded"); }}><IconPanelLeft /></button></Tip>
         </div>
         <nav className="nav">
@@ -1307,8 +1307,8 @@ export default function App() {
                       <span className="session-title">{s.title}</span>
                       <span className="session-time">{relTime(s.updated_at)}</span>
                       <span className="session-actions">
-                        <button title="Rename" onClick={(e) => { e.stopPropagation(); startRename(s.id); }}><IconPencil /></button>
-                        <button title="Delete" onClick={(e) => void deleteSession(s.id, e)}><IconTrash /></button>
+                        <button title="Rename" aria-label="Rename conversation" onClick={(e) => { e.stopPropagation(); startRename(s.id); }}><IconPencil /></button>
+                        <button title="Delete" aria-label="Delete conversation" onClick={(e) => void deleteSession(s.id, e)}><IconTrash /></button>
                       </span>
                     </>
                   )}

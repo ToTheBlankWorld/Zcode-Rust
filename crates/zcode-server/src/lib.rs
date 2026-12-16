@@ -3252,10 +3252,13 @@ async fn create_file_ep(
         return (code, Json(json!({"error": "unauthorized"}))).into_response();
     }
     let rel = body.path.trim().replace('\\', "/");
-    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|seg| seg == "..") {
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.split('/').any(|seg| seg == ".." || seg == ".git")
+    {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"error": "path must be workspace-relative without '..'"})),
+            Json(json!({"error": "path must be workspace-relative without '..' or '.git'"})),
         )
             .into_response();
     }
@@ -3294,6 +3297,82 @@ async fn create_file_ep(
     }
     match std::fs::write(&target, b"") {
         Ok(()) => Json(json!({"created": rel})).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+/// Create a workspace directory (Files pane "New folder"). The parent must
+/// already exist inside the workspace; no intermediate directories are made.
+async fn mkdir_file_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<FileCreateBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let rel = body.path.trim().replace('\\', "/");
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.split('/').any(|seg| seg == ".." || seg == ".git")
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "path must be workspace-relative without '..' or '.git'"})),
+        )
+            .into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let Ok(ws_canon) = std::fs::canonicalize(&ws) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "workspace unavailable"})),
+        )
+            .into_response();
+    };
+    let target = ws.join(&rel);
+    if target.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!("path '{rel}' already exists")})),
+        )
+            .into_response();
+    }
+    let Some(parent) = target.parent() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid path"})),
+        )
+            .into_response();
+    };
+    let parent_canon = match std::fs::canonicalize(parent) {
+        Ok(c) if c.starts_with(&ws_canon) && c.is_dir() => c,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "parent folder must exist inside the workspace"})),
+            )
+                .into_response()
+        }
+    };
+    let Some(file_name) = target.file_name() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid path"})),
+        )
+            .into_response();
+    };
+    match std::fs::create_dir(parent_canon.join(file_name)) {
+        Ok(()) => Json(json!({"created_dir": rel})).into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!("path '{rel}' already exists")})),
+        )
+            .into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": e.to_string()})),
@@ -3493,6 +3572,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/tools/execute", post(execute_tool))
         .route("/api/files/raw", get(get_raw_file))
         .route("/api/files/create", post(create_file_ep))
+        .route("/api/files/mkdir", post(mkdir_file_ep))
         .route("/api/files/delete", post(delete_file_ep))
         .route("/api/files/rename", post(rename_file_ep))
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
@@ -4174,6 +4254,58 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ren_missing.status().as_u16(), 404);
+        // Mkdir: create -> duplicate/file conflicts and escapes rejected.
+        let mk = client
+            .post(format!("{base}/api/files/mkdir"))
+            .json(&json!({"path": "notes-dir"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mk.status().as_u16(), 200);
+        assert!(dir.join("notes-dir").is_dir());
+        let mk_dup = client
+            .post(format!("{base}/api/files/mkdir"))
+            .json(&json!({"path": "notes-dir"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mk_dup.status().as_u16(), 409);
+        let mk_file = client
+            .post(format!("{base}/api/files/mkdir"))
+            .json(&json!({"path": "renamed.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mk_file.status().as_u16(), 409);
+        let mk_inside = client
+            .post(format!("{base}/api/files/mkdir"))
+            .json(&json!({"path": "notes-dir/inner"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mk_inside.status().as_u16(), 200);
+        assert!(dir.join("notes-dir").join("inner").is_dir());
+        let mk_evil = client
+            .post(format!("{base}/api/files/mkdir"))
+            .json(&json!({"path": "../evil-dir"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mk_evil.status().as_u16(), 400);
+        let mk_git = client
+            .post(format!("{base}/api/files/mkdir"))
+            .json(&json!({"path": ".git/evil-dir"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mk_git.status().as_u16(), 400);
+        let cr_git = client
+            .post(format!("{base}/api/files/create"))
+            .json(&json!({"path": ".git/evil.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cr_git.status().as_u16(), 400);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

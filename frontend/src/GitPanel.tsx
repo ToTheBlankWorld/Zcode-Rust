@@ -3,6 +3,7 @@ import { API_BASE } from "./api";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { IconGit, IconRefresh } from "./icons";
+import { useConfirmDialog } from "./ConfirmDialog";
 
 async function req(path: string, init?: RequestInit): Promise<any> {
   const r = await fetch(path.startsWith("/") ? `${API_BASE}${path}` : path, { headers: { "content-type": "application/json" }, ...init });
@@ -54,6 +55,7 @@ export default function GitPanel() {
   const [checkpoints, setCheckpoints] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
 
   async function loadStatus() {
     try {
@@ -112,7 +114,7 @@ export default function GitPanel() {
     setBusy(false);
   }
   async function restore(ref: string) {
-    if (!window.confirm(`Restore checkpoint ${ref}? This overwrites tracked files with that snapshot.`)) return;
+    if (!(await confirm({ title: "Restore checkpoint?", description: `Restore checkpoint ${ref}? This overwrites tracked files with that snapshot. Files created after the checkpoint are not deleted.`, confirmLabel: "Restore checkpoint", destructive: true }))) return;
     setBusy(true);
     try {
       const r = await req("/api/git/restore", { method: "POST", body: JSON.stringify({ ref_: ref }) });
@@ -170,6 +172,7 @@ export default function GitPanel() {
           </div>
         ))}
       </div>
+      {confirmDialog}
     </section>
   );
 }

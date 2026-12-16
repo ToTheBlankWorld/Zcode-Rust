@@ -33,5 +33,6 @@ const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrimitive.C
 DialogContent.displayName = "DialogContent";
 
 export const DialogTitle = DialogPrimitive.Title;
+export const DialogDescription = DialogPrimitive.Description;
 
 export { Dialog, DialogTrigger, DialogClose, DialogContent, DialogOverlay };

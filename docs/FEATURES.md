@@ -34,5 +34,5 @@ Implemented and verified (tests + live runs; see `docs/PARITY_MATRIX.md`):
   GitHub Releases endpoint; rc18→rc19→rc20 upgrades exercised).
 
 Partial / unsupported: see `docs/KNOWN_LIMITATIONS.md` and
-`docs/ORIGINAL_ZCODE_PARITY_AUDIT.md` (marketplace, automations,
-account/OAuth, browser automation/CUA, multi-hop relay, signed releases).
+`docs/ORIGINAL_ZCODE_PARITY_AUDIT.md` (remote marketplace catalog,
+account/OAuth, multi-hop relay, Authenticode signing).

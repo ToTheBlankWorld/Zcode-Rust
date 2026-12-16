@@ -12,6 +12,7 @@ import {
 } from "./icons";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 
 export type SettingsPage =
@@ -459,6 +460,7 @@ const OFFICIAL: OfficialProvider[] = [
 ];
 
 function ModelsPage(props: Props) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [profiles, setProfiles] = useState<any[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>("official:zai");
@@ -506,7 +508,14 @@ function ModelsPage(props: Props) {
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
   async function removeProfile(id: string) {
-    if (!window.confirm("Delete this provider profile?")) return;
+    const profile = profiles.find((p) => p.id === id);
+    const name = profile?.name ? `"${String(profile.name)}"` : "this provider profile";
+    if (!(await confirm({
+      title: "Delete provider profile?",
+      description: `Delete ${name}? The profile will be removed from this device. Credentials stored in the OS keyring are not deleted automatically.`,
+      confirmLabel: "Delete profile",
+      destructive: true,
+    }))) return;
     await req(`/api/profiles/${id}`, { method: "DELETE" }).catch(() => {});
     setSelected("official:zai");
     await load();
@@ -602,6 +611,7 @@ function ModelsPage(props: Props) {
           {!official && !profile && <p className="muted">Select a provider.</p>}
         </div>
       </div>
+      {confirmDialog}
     </>
   );
 }
@@ -1834,6 +1844,7 @@ function McpSettingsPage(props: PageProps) {
 }
 
 function SyncPage(props: Props) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [dataDir, setDataDir] = useState("");
   const [hosts, setHosts] = useState<any[]>([]);
   const [backups, setBackups] = useState<any[]>([]);
@@ -2000,7 +2011,7 @@ function SyncPage(props: Props) {
           <div key={b.name} className="settings-row">
             <span className="mono wrap-any">{b.name} <span className="muted">· {Math.round((b.size ?? 0) / 1024)} KB · {relTime((b.modified_at ?? 0) * 1000)}</span></span>
             <Button size="sm" variant="outline" onClick={async () => {
-              if (!window.confirm(`Restore ${b.name}? The current database is parked first; restart Zcode-Rust to apply.`)) return;
+              if (!(await confirm({ title: "Restore database backup?", description: `Restore ${b.name}? The current database is parked first; restart Zcode-Rust to apply.`, confirmLabel: "Restore backup", destructive: true }))) return;
               try {
                 await req(`/api/backups/${encodeURIComponent(b.name)}/restore`, { method: "POST" });
                 props.pushToast("Restore queued — restart Zcode-Rust to apply");
@@ -2009,6 +2020,7 @@ function SyncPage(props: Props) {
           </div>
         ))}
       </PageCard>
+      {confirmDialog}
     </>
   );
 }
@@ -2277,6 +2289,7 @@ function UsagePage() {
 }
 
 function ProjectsPage(props: Props) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [settings, save] = useSettings();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [q, setQ] = useState("");
@@ -2343,7 +2356,7 @@ function ProjectsPage(props: Props) {
     window.dispatchEvent(new Event("zcode-removed-workspaces"));
   }
   async function removeSelected() {
-    if (!window.confirm(`Remove ${selected.size} project(s) from the sidebar and project picker? Sessions stay in search and nothing on disk is touched.`)) return;
+    if (!(await confirm({ title: "Remove projects?", description: `Remove ${selected.size} project(s) from the sidebar and project picker? Sessions stay in search and nothing on disk is touched.`, confirmLabel: "Remove projects", destructive: true }))) return;
     const seen = new Set<string>();
     const next: string[] = [];
     for (const w of [...removed.map(normWs), ...[...selected].map(normWs)]) {
@@ -2416,6 +2429,7 @@ function ProjectsPage(props: Props) {
           ))}
         </PageCard>
       )}
+      {confirmDialog}
     </>
   );
 }
@@ -2490,6 +2504,7 @@ function WorktreesPage(props: Props) {
 }
 
 function ArchivePage(props: Props) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [settings, save] = useSettings();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [q, setQ] = useState("");
@@ -2525,14 +2540,15 @@ function ArchivePage(props: Props) {
     await load();
   }
   async function remove(id: string) {
-    if (!window.confirm("Delete this conversation permanently?")) return;
+    const title = sessions.find((s) => s.id === id)?.title ?? "this conversation";
+    if (!(await confirm({ title: "Delete conversation permanently?", description: `Delete "${title}" permanently? This cannot be undone.`, confirmLabel: "Delete permanently", destructive: true }))) return;
     await api.deleteSession(id).catch(() => {});
     props.pushToast("Conversation deleted");
     props.onAfterDataChange?.();
     await load();
   }
   async function deleteAll(list: SessionSummary[]) {
-    if (!window.confirm(`Permanently delete ${list.length} archived conversation(s)? This cannot be undone.`)) return;
+    if (!(await confirm({ title: "Permanently delete archived conversations?", description: `Permanently delete ${list.length} archived conversation(s)? This cannot be undone.`, confirmLabel: "Delete all", destructive: true }))) return;
     for (const s of list) await api.deleteSession(s.id).catch(() => {});
     props.pushToast("Archived conversations deleted");
     props.onAfterDataChange?.();
@@ -2617,6 +2633,7 @@ function ArchivePage(props: Props) {
         ))}
         {active.length === 0 && <p className="muted">No active tasks.</p>}
       </PageCard>
+      {confirmDialog}
     </>
   );
 }

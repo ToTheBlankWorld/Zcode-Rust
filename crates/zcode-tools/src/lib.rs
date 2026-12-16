@@ -641,7 +641,7 @@ simple_tool!(
 simple_tool!(
     GlobTool,
     "glob",
-    "Find files matching a simple glob pattern (supports '*') relative to workspace.",
+    "Find files matching a glob pattern relative to the workspace. Supports '**', '*', '?' and character classes (e.g. '**/*.rs', 'src/*.ts', '*.toml').",
     obj_schema(json!({"pattern":{"type":"string"}}), &["pattern"]),
     args,
     ctx,
@@ -870,27 +870,153 @@ fn shell_command(command: &str, cwd: &Path) -> tokio::process::Command {
         c
     }
 }
-fn glob_match(pattern: &str, path: &str) -> bool {
-    // convert glob with * to simple recursive wildcard match on chars
-    let (p, s): (Vec<char>, Vec<char>) = (pattern.chars().collect(), path.chars().collect());
-    fn inner(p: &[char], s: &[char]) -> bool {
-        if p.is_empty() {
-            return s.is_empty();
+struct GlobClass {
+    negated: bool,
+    ranges: Vec<(char, char)>,
+    next: usize,
+}
+
+fn parse_glob_class(p: &[char], start: usize) -> Option<GlobClass> {
+    let mut i = start + 1;
+    let mut negated = false;
+    if i < p.len() && (p[i] == '!' || p[i] == '^') {
+        negated = true;
+        i += 1;
+    }
+    let mut ranges = Vec::new();
+    let mut first = true;
+    while i < p.len() {
+        if p[i] == ']' && !first {
+            return Some(GlobClass {
+                negated,
+                ranges,
+                next: i + 1,
+            });
         }
-        if p[0] == '*' {
-            for i in 0..=s.len() {
-                if inner(&p[1..], &s[i..]) {
-                    return true;
-                }
-            }
-            false
-        } else if p[0] == '?' {
-            !s.is_empty() && inner(&p[1..], &s[1..])
+        first = false;
+        let lo = p[i];
+        i += 1;
+        if i + 1 < p.len() && p[i] == '-' && p[i + 1] != ']' {
+            let hi = p[i + 1];
+            i += 2;
+            ranges.push((lo.min(hi), lo.max(hi)));
         } else {
-            !s.is_empty() && p[0] == s[0] && inner(&p[1..], &s[1..])
+            ranges.push((lo, lo));
         }
     }
-    inner(&p, &s)
+    None
+}
+
+fn glob_segment_inner(
+    p: &[char],
+    s: &[char],
+    pi: usize,
+    si: usize,
+    memo: &mut std::collections::HashMap<(usize, usize), bool>,
+) -> bool {
+    if let Some(v) = memo.get(&(pi, si)) {
+        return *v;
+    }
+    let result = if pi == p.len() {
+        si == s.len()
+    } else {
+        match p[pi] {
+            '*' => {
+                let mut next = pi + 1;
+                while next < p.len() && p[next] == '*' {
+                    next += 1;
+                }
+                let mut ok = false;
+                let mut k = si;
+                loop {
+                    if glob_segment_inner(p, s, next, k, memo) {
+                        ok = true;
+                        break;
+                    }
+                    if k >= s.len() || s[k] == '/' {
+                        break;
+                    }
+                    k += 1;
+                }
+                ok
+            }
+            '?' => si < s.len() && s[si] != '/' && glob_segment_inner(p, s, pi + 1, si + 1, memo),
+            '[' => match parse_glob_class(p, pi) {
+                Some(class) => {
+                    si < s.len()
+                        && s[si] != '/'
+                        && (class
+                            .ranges
+                            .iter()
+                            .any(|(lo, hi)| *lo <= s[si] && s[si] <= *hi)
+                            != class.negated)
+                        && glob_segment_inner(p, s, class.next, si + 1, memo)
+                }
+                None => {
+                    si < s.len() && s[si] == '[' && glob_segment_inner(p, s, pi + 1, si + 1, memo)
+                }
+            },
+            c => si < s.len() && s[si] == c && glob_segment_inner(p, s, pi + 1, si + 1, memo),
+        }
+    };
+    memo.insert((pi, si), result);
+    result
+}
+
+fn glob_segment_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let s: Vec<char> = text.chars().collect();
+    glob_segment_inner(&p, &s, 0, 0, &mut std::collections::HashMap::new())
+}
+
+fn glob_segments_inner(
+    p: &[&str],
+    s: &[&str],
+    pi: usize,
+    si: usize,
+    memo: &mut std::collections::HashMap<(usize, usize), bool>,
+) -> bool {
+    if let Some(v) = memo.get(&(pi, si)) {
+        return *v;
+    }
+    let result = if pi == p.len() {
+        si == s.len()
+    } else if p[pi] == "**" {
+        // '**' as a complete segment matches zero or more path segments.
+        let mut ok = glob_segments_inner(p, s, pi + 1, si, memo);
+        let mut k = si;
+        while !ok && k < s.len() {
+            k += 1;
+            ok = glob_segments_inner(p, s, pi, k, memo);
+        }
+        ok
+    } else {
+        si < s.len()
+            && glob_segment_match(p[pi], s[si])
+            && glob_segments_inner(p, s, pi + 1, si + 1, memo)
+    };
+    memo.insert((pi, si), result);
+    result
+}
+
+fn glob_match(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.replace('\\', "/");
+    let pattern = pattern.trim_start_matches("./");
+    let path = path.replace('\\', "/");
+    if !pattern.contains('/') {
+        // Bare patterns (e.g. '*.rs') match the file name at any depth.
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        return glob_segment_match(pattern, name);
+    }
+    let p_segs: Vec<&str> = pattern.split('/').filter(|seg| !seg.is_empty()).collect();
+    let s_segs: Vec<&str> = path.split('/').filter(|seg| !seg.is_empty()).collect();
+    glob_segments_inner(
+        &p_segs,
+        &s_segs,
+        0,
+        0,
+        &mut std::collections::HashMap::new(),
+    )
 }
 fn walk(ws: &Path, dir: &Path, pattern: &str, out: &mut Vec<String>, depth: usize) {
     if depth > 12 || out.len() > 500 {
@@ -1645,6 +1771,31 @@ mod tests {
             .await
             .is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn glob_match_semantics() {
+        // Bare patterns match the file name at any depth.
+        assert!(glob_match("*.rs", "src/main.rs"));
+        assert!(glob_match("file?.txt", "deep/file1.txt"));
+        assert!(!glob_match("file?.txt", "deep/file12.txt"));
+        // '**' as a complete segment matches zero or more directories.
+        assert!(glob_match("**/*.rs", "main.rs"));
+        assert!(glob_match("**/*.rs", "src/deep/main.rs"));
+        assert!(glob_match("src/**/*.rs", "src/main.rs"));
+        assert!(glob_match("src/**/*.rs", "src/deep/main.rs"));
+        assert!(glob_match("src/**", "src/deep/main.rs"));
+        assert!(glob_match("src/**", "src/main.rs"));
+        // A single '*' stays within one path segment.
+        assert!(glob_match("src/*.rs", "src/main.rs"));
+        assert!(!glob_match("src/*.rs", "src/deep/main.rs"));
+        assert!(!glob_match("src/*.rs", "other/main.rs"));
+        // Character classes, negation, ranges, './' and backslash separators.
+        assert!(glob_match("[a-c]fg.rs", "bfg.rs"));
+        assert!(!glob_match("[!a-c]fg.rs", "bfg.rs"));
+        assert!(glob_match("[!a-c]fg.rs", "zfg.rs"));
+        assert!(glob_match("./src/*.rs", "src/main.rs"));
+        assert!(glob_match("src\\*.rs", "src/main.rs"));
+        assert!(!glob_match("*.rs", "src/main.toml"));
     }
     #[tokio::test]
     async fn approval_allow_once_and_deny() {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { API_BASE } from "./api";
 import { Button } from "./components/ui/button";
 import { IconBlocks, IconSparkle, IconTrash } from "./icons";
+import { useConfirmDialog } from "./ConfirmDialog";
 
 async function req(path: string, init?: RequestInit): Promise<any> {
   const r = await fetch(path.startsWith("/") ? `${API_BASE}${path}` : path, { headers: { "content-type": "application/json" }, ...init });
@@ -13,6 +14,7 @@ export default function ExtensionsPanel({ section = "all", query = "", variant =
   const [ext, setExt] = useState<any>(null);
   const [msg, setMsg] = useState("");
   const [installSource, setInstallSource] = useState("");
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
 
   async function load() {
     try { setExt((await req("/api/extensions")).extensions); } catch { /* offline */ }
@@ -33,7 +35,8 @@ export default function ExtensionsPanel({ section = "all", query = "", variant =
     } catch (e: any) { setMsg(String(e?.message ?? e)); }
   }
   async function removeExtension(kindPath: "plugins" | "skills", name: string) {
-    if (!window.confirm(`Delete ${kindPath === "plugins" ? "plugin" : "skill"} '${name}'? This removes its folder from the workspace extensions directory.`)) return;
+    const kind = kindPath === "plugins" ? "plugin" : "skill";
+    if (!(await confirm({ title: `Delete ${kind}?`, description: `Delete ${kind} '${name}'? This removes its folder from the workspace extensions directory.`, confirmLabel: "Delete", destructive: true }))) return;
     try {
       await req(`/api/extensions/delete/${kindPath}/${encodeURIComponent(name)}`, { method: "DELETE" });
       setMsg(`deleted ${name}`);
@@ -124,6 +127,7 @@ export default function ExtensionsPanel({ section = "all", query = "", variant =
       )}
       {(ext.diagnostics ?? []).map((d: string, i: number) => <p key={i} className="muted">⚠ {d}</p>)}
       {msg && <pre className="tool-out">{msg}</pre>}
+      {confirmDialog}
     </section>
   );
 }

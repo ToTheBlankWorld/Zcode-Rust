@@ -78,6 +78,7 @@ export default function FileExplorer() {
   }
 
   const [newName, setNewName] = useState<string | null>(null);
+  const [newDirName, setNewDirName] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => { setConfirmDelete(false); }, [preview?.path]);
@@ -122,6 +123,19 @@ export default function FileExplorer() {
       await load(dir);
     } catch (e: any) { setErr(String(e?.message ?? e)); }
   }
+  async function createDirectory() {
+    if (newDirName === null || !newDirName.trim()) { setNewDirName(null); return; }
+    const fname = newDirName.trim();
+    if (fname.includes("/") || fname.includes("\\")) { setErr("Use a plain folder name (no path separators)."); return; }
+    if (entries.includes(fname) || entries.includes(`${fname}/`)) { setErr(`"${fname}" already exists.`); return; }
+    const rel = dir ? `${dir}/${fname}` : fname;
+    try {
+      const r = await fetch(`${API_BASE}/api/files/mkdir`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: rel }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`);
+      setNewDirName(null);
+      await load(dir);
+    } catch (e: any) { setErr(String(e?.message ?? e)); }
+  }
 
   return (
     <div>
@@ -131,13 +145,21 @@ export default function FileExplorer() {
         <span className="muted">{dir || "workspace"}</span>
         <input className="file-filter" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter…" aria-label="Filter files" />
         <span className="spacer" />
-        <button onClick={() => setNewName("")}>+ New file</button>
+        <button onClick={() => { setNewDirName(null); setNewName(""); }}>+ New file</button>
+        <button onClick={() => { setNewName(null); setNewDirName(""); }}>+ New folder</button>
       </div>
       {newName !== null && (
         <form className="file-new-form" onSubmit={(e) => { e.preventDefault(); void createFile(); }}>
           <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewName(null); }} placeholder="file name (current folder)" aria-label="New file name" />
           <button type="submit">Create</button>
           <button type="button" onClick={() => setNewName(null)}>Cancel</button>
+        </form>
+      )}
+      {newDirName !== null && (
+        <form className="file-new-form" onSubmit={(e) => { e.preventDefault(); void createDirectory(); }}>
+          <input autoFocus value={newDirName} onChange={(e) => setNewDirName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewDirName(null); }} placeholder="folder name (current folder)" aria-label="New folder name" />
+          <button type="submit">Create folder</button>
+          <button type="button" onClick={() => setNewDirName(null)}>Cancel</button>
         </form>
       )}
       {err && <p className="muted error-text">{err}</p>}

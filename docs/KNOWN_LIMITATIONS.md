@@ -32,4 +32,5 @@
 - **Providers**: OpenAI-compatible + Anthropic + mock. Anthropic ignores
   `reasoning_effort`/`response_format`. No account/team-plan resolution.
 - **Git restore** does not delete files created after the checkpoint.
-- **Glob** supports `*`/`?` only; grep caps at 200 hits.
+- **Glob** supports `**`, `*`, `?`, and character classes; bare patterns
+  match file names at any depth. Grep caps at 200 hits.

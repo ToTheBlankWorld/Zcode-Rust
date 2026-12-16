@@ -14,6 +14,7 @@ const AutomationsPanel = lazy(() => import("./AutomationsPanel"));
 const WhiteboardPanel = lazy(() => import("./WhiteboardPanel"));
 import UpdatePanel from "./UpdatePanel";
 import OnboardingTour from "./OnboardingTour";
+import { useConfirmDialog } from "./ConfirmDialog";
 import {
   IconBlocks, IconChevronLeft, IconChevronRight, IconFolder, IconGear, IconKey, IconDevice,
   IconMoon, IconPanel, IconPencil, IconPlus, IconRefresh, IconSearch, IconSend, IconInfo,
@@ -692,9 +693,11 @@ export default function App() {
   function goBack() { if (histIdx > 0) { const id = hist[histIdx - 1]; setHistIdx(histIdx - 1); void loadSession(id, false); } }
   function goForward() { if (histIdx < hist.length - 1) { const id = hist[histIdx + 1]; setHistIdx(histIdx + 1); void loadSession(id, false); } }
 
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   async function deleteSession(id: string, ev: React.MouseEvent) {
     ev.stopPropagation();
-    if (!window.confirm("Delete this conversation? This cannot be undone.")) return;
+    const title = sessions.find((s) => s.id === id)?.title ?? "this conversation";
+    if (!(await confirm({ title: "Delete conversation?", description: `Delete "${title}"? This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
     await api.deleteSession(id).catch(() => {});
     pushToast("Conversation deleted");
     if (id === activeId) { setActiveId(""); setMessages([]); }
@@ -1963,6 +1966,7 @@ export default function App() {
       </DialogContent>
     </Dialog>
     <div className="sr-only" aria-live="polite">{announce}</div>
+    {confirmDialog}
     <Toaster toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
       <DialogContent className="p-0 overflow-hidden" aria-describedby={undefined}>

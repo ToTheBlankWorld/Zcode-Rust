@@ -22,9 +22,9 @@ or an actually-launched artifact in this repo.
 | Persistence (SQLite v2: sessions/settings/approvals) | Implemented, verified |
 | CLI REPL + **TUI** (ratatui, non-TTY REPL fallback) | Implemented, verified (state tests + live fallback run) |
 | Desktop (Tauri): autostart backend, embedded frontend, CORS+absolute API base | Implemented, verified by launching debug **and release** builds + NSIS install/launch/uninstall |
-| Installer | NSIS built & lifecycle-tested; **unsigned** (no cert in env), no auto-update |
+| Installer | NSIS built & lifecycle-tested; **unsigned Authenticode** (no cert in env); signed in-app updater live since rc18 |
 | Themes | Dark + light (persisted) |
 
 Remaining gaps vs the original Electron product: account/OAuth flows,
-marketplace plugin installs, CUA/browser screenshots, multi-hop relay,
-signed releases. See `docs/KNOWN_LIMITATIONS.md`.
+marketplace plugin installs, JS-rendering browser automation, multi-hop
+relay, Authenticode signing. See `docs/KNOWN_LIMITATIONS.md`.

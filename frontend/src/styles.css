@@ -882,3 +882,7 @@ button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, trans
 
 .inline-form-row { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
 .inline-form-row input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 6px 10px; font: inherit; font-size: 13px; }
+.confirm-dialog { width: min(440px, 92vw); padding: 20px; }
+.confirm-dialog-title { font-size: 15px; font-weight: 650; line-height: 1.35; margin: 0 32px 8px 0; }
+.confirm-dialog-desc { color: var(--dim); font-size: 13px; line-height: 1.55; margin: 0 0 18px; }
+.confirm-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }

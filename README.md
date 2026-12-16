@@ -23,7 +23,7 @@
 
 <p align="center">
   🤖 Agent runtime &nbsp;·&nbsp; 🔌 OpenRouter live-verified &nbsp;·&nbsp; 🛠️ Real tool calling<br/>
-  🖥️ Tauri desktop &nbsp;·&nbsp; 🔐 OS-keyring credentials &nbsp;·&nbsp; ✅ 61 tests passing
+  🖥️ Tauri desktop &nbsp;·&nbsp; 🔐 OS-keyring credentials &nbsp;·&nbsp; ✅ 80 tests passing
 </p>
 
 ---
@@ -70,7 +70,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 - ✅ **Approvals** — risk classification (low→critical), expiring requests,
   allow once / allow for session / deny, persisted history + audit log
 - 🖥️ **Terminal** — real PTY sessions (ConPTY) in xterm.js; ratatui TUI for the CLI
-- 🧩 **MCP** — stdio + Streamable HTTP client with server management
+- 🧩 **MCP** — stdio + Streamable HTTP client with tools, prompts & resources
 - 🧱 **Plugins & skills** — discovery, enable/disable, capability gates
   (default-deny `exec`/`net`), restricted subprocess tools with audit
 - 🤝 **Subagents** — bounded-concurrency delegation, read-only by default,
@@ -81,8 +81,8 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 - 💾 **Persistence** — SQLite sessions/settings/approvals with migrations;
   filesystem watcher streamed to the UI
 
-> Partial/unsupported items (marketplace, automations, account/OAuth,
-> browser automation/CUA, multi-hop relay, signed releases) are listed
+> Partial/unsupported items (remote marketplace catalog, account/OAuth,
+> multi-hop relay, Authenticode signing) are listed
 > honestly in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## 🏗️ Architecture
@@ -103,7 +103,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 | 🦀 Backend | Rust · Tokio · Axum · Tower · rusqlite (SQLite) · reqwest/rustls · portable-pty · notify · keyring |
 | 🖥️ Desktop | Tauri 2 (embedded Rust backend, NSIS installer) |
 | 🎨 Frontend | React 18 · Vite · TypeScript · Tailwind CSS (shadcn-style) · Radix UI · Lucide · xterm.js |
-| 🧪 Quality | cargo fmt/clippy `-D warnings` · 61 tests · cargo audit · npm audit · GitHub Actions |
+| 🧪 Quality | cargo fmt/clippy `-D warnings` · 80 tests · cargo audit · npm audit · GitHub Actions |
 
 ## 📥 Installation (Windows)
 
@@ -126,7 +126,7 @@ verify anytime with `zcode-rust provider doctor` 🩺
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features            # 61 tests
+cargo test --workspace --all-features            # 80 tests
 npm --prefix frontend install
 npm --prefix frontend run build
 cargo run -p zcode-cli -- serve --port 3030 --frontend frontend/dist
@@ -171,9 +171,9 @@ logs, or API responses. Details: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
 
 ## 📦 Release status
 
-- **Current:** `v0.1.0-rc7` — live-verified against OpenRouter/Muse Ember 1.1
-- **Installer:** unsigned (signing certificate = owner-provided secret);
-  upgrade-safe user data, secure update pipeline wired but disabled
+- **Current:** `v0.1.0-rc49` — live-verified against OpenRouter/Muse Ember 1.1
+- **Installer:** unsigned Authenticode (no signing certificate in this
+  environment); signed in-app updates are live since rc18 via GitHub Releases
 - **Attribution:** Apache-2.0 ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) —
   an independent clean-room reimplementation inspired by the original
   ZCode project (also Apache-2.0); no original source code is included,

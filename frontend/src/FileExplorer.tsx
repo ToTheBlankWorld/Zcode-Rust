@@ -81,6 +81,23 @@ export default function FileExplorer() {
   const [filter, setFilter] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => { setConfirmDelete(false); }, [preview?.path]);
+  const [renameVal, setRenameVal] = useState<string | null>(null);
+  useEffect(() => { setRenameVal(null); }, [preview?.path]);
+  async function submitRename() {
+    if (!preview || renameVal === null || !renameVal.trim()) return;
+    const base = renameVal.trim();
+    if (base.includes("/") || base.includes("\\")) { setErr("Use a plain file name (no path separators)."); return; }
+    const parent = preview.path.includes("/") ? preview.path.slice(0, preview.path.lastIndexOf("/") + 1) : "";
+    const to = parent + base;
+    if (to === preview.path) { setRenameVal(null); return; }
+    try {
+      const r = await fetch(`${API_BASE}/api/files/rename`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: preview.path, to }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`);
+      setPreview({ ...preview, path: to });
+      setRenameVal(null);
+      await load(dir);
+    } catch (e: any) { setErr(String(e?.message ?? e)); }
+  }
   async function deletePreviewFile() {
     if (!preview) return;
     if (!confirmDelete) { setConfirmDelete(true); return; }
@@ -140,8 +157,16 @@ export default function FileExplorer() {
             <span>{preview.path}</span>
             <button onClick={() => { window.dispatchEvent(new CustomEvent("zcode-attach-path", { detail: { path: preview.path } })); }}>Attach to composer</button>
             <button className={confirmDelete ? "danger-once" : ""} onClick={() => void deletePreviewFile()}>{confirmDelete ? "Confirm delete" : "Delete"}</button>
+            <button onClick={() => setRenameVal(preview.path.split("/").pop() ?? preview.path)}>Rename</button>
             <button onClick={() => setPreview(null)}>close</button>
           </div>
+          {renameVal !== null && (
+            <form className="file-new-form" onSubmit={(e) => { e.preventDefault(); void submitRename(); }}>
+              <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setRenameVal(null); }} aria-label="Rename file to" />
+              <button type="submit">Save rename</button>
+              <button type="button" onClick={() => setRenameVal(null)}>Cancel</button>
+            </form>
+          )}
           {preview.html ? (
             <iframe className="file-preview-html" sandbox="" srcDoc={preview.text} title={preview.path} />
           ) : preview.image ? (

@@ -740,8 +740,8 @@ async fn git_ok(ws: &Path, git_args: &[String], index_file: Option<&Path>) -> Re
     }
 }
 
-simple_tool!(GitTool, "git", "Git operations selected by 'op': status, log, diff, branch (read-only); checkpoint, commit, worktree_create, worktree_list; restore_checkpoint and checkout require full permission or approval.",
-    obj_schema(json!({"op":{"type":"string","enum":["status","log","diff","branch","checkpoint","restore_checkpoint","commit","checkout","worktree_create","worktree_list"]},"args":{"type":"string"},"ref":{"type":"string"},"message":{"type":"string"},"path":{"type":"string"},"branch":{"type":"string"}}), &["op"]), args, ctx, {
+simple_tool!(GitTool, "git", "Git operations selected by 'op': status, log, diff, branch, restore_preview (read-only; lists untracked files a restore would leave in place); checkpoint, commit, worktree_create, worktree_list; restore_checkpoint and checkout require full permission or approval.",
+    obj_schema(json!({"op":{"type":"string","enum":["status","log","diff","branch","checkpoint","restore_checkpoint","restore_preview","commit","checkout","worktree_create","worktree_list"]},"args":{"type":"string"},"ref":{"type":"string"},"message":{"type":"string"},"path":{"type":"string"},"branch":{"type":"string"}}), &["op"]), args, ctx, {
         ctx.cancel.check()?;
         let op = arg_str(&args, "op")?;
         let extra = arg_opt(&args, "args").unwrap_or_default();
@@ -783,6 +783,21 @@ simple_tool!(GitTool, "git", "Git operations selected by 'op': status, log, diff
                 let _ = std::fs::remove_file(format!("{}-lock", index_file.display()));
                 result
             }
+            "restore_preview" => {
+                ctx.require_read()?;
+                let refname = sargs("ref").or_else(|| (!extra.is_empty()).then(|| extra.clone()))
+                    .ok_or_else(|| CoreError::InvalidInput("restore_preview requires 'ref'".into()))?;
+                let exists = git_run(&ws, &["rev-parse".into(), "--verify".into(), format!("{refname}^{{commit}}")], None).await?;
+                if exists["exit_code"].as_i64() != Some(0) {
+                    return Err(CoreError::InvalidInput(format!("unknown git ref '{refname}'")));
+                }
+                let untracked_out = git_ok(&ws, &["ls-files".into(), "--others".into(), "--exclude-standard".into()], None).await?;
+                let mut untracked: Vec<String> = untracked_out.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
+                let untracked_count = untracked.len();
+                untracked.truncate(500);
+                let status = git_run(&ws, &["status".into(), "--short".into()], None).await?;
+                Ok(json!({"op": op, "ref": refname, "untracked": untracked, "untracked_count": untracked_count, "status_before": status["stdout"]}))
+            }
             "restore_checkpoint" => {
                 ctx.require_full_or_approval("git_restore_checkpoint", &args).await?;
                 let refname = sargs("ref").or_else(|| (!extra.is_empty()).then(|| extra.clone()))
@@ -794,7 +809,11 @@ simple_tool!(GitTool, "git", "Git operations selected by 'op': status, log, diff
                 }
                 git_ok(&ws, &["restore".into(), "--source".into(), refname.clone(), "--staged".into(), "--worktree".into(), ".".into()], None).await?;
                 let status = git_run(&ws, &["status".into(), "--short".into()], None).await?;
-                Ok(json!({"op": op, "ref": refname, "restored": true, "status_after": status["stdout"]}))
+                let untracked_out = git_ok(&ws, &["ls-files".into(), "--others".into(), "--exclude-standard".into()], None).await.unwrap_or_default();
+                let mut remaining: Vec<String> = untracked_out.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
+                let remaining_count = remaining.len();
+                remaining.truncate(500);
+                Ok(json!({"op": op, "ref": refname, "restored": true, "status_after": status["stdout"], "untracked_remaining": remaining, "untracked_remaining_count": remaining_count}))
             }
             "commit" => {
                 ctx.require_write_args("git_commit", &args).await?;
@@ -1934,6 +1953,26 @@ mod tests {
             refname.starts_with("refs/zcode-rust/checkpoints/"),
             "cp: {cp}"
         );
+        // restore_preview lists untracked files a restore would leave in place
+        std::fs::write(dir.join("scratch.txt"), "keep me").unwrap();
+        let preview = reg
+            .execute(
+                "git",
+                json!({"op": "restore_preview", "ref": refname}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(preview["ref"], refname);
+        assert!(
+            preview["untracked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("scratch.txt")),
+            "preview: {preview}"
+        );
+        assert!(preview["untracked_count"].as_u64().unwrap() >= 1);
         // modify again, restore requires full (or approval) - use Full here
         std::fs::write(dir.join("f.txt"), "v3").unwrap();
         let mut ctx_full = ToolContext::new(dir.clone());
@@ -1948,6 +1987,19 @@ mod tests {
             .unwrap();
         assert_eq!(restored["restored"], true);
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "v2");
+        // untracked files survive restore and are reported as remaining
+        assert_eq!(
+            std::fs::read_to_string(dir.join("scratch.txt")).unwrap(),
+            "keep me"
+        );
+        assert!(
+            restored["untracked_remaining"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("scratch.txt")),
+            "restored: {restored}"
+        );
         // worktree create + list (path beside the workspace)
         let wt = reg
             .execute(

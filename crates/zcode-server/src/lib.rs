@@ -2284,6 +2284,43 @@ async fn git_restore_ep(
 }
 
 #[derive(Deserialize)]
+pub struct GitRestorePreviewQuery {
+    #[serde(rename = "ref")]
+    pub ref_: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+/// Preview a checkpoint restore without touching the worktree: validates the
+/// ref and lists untracked files a restore would leave in place, so the UI
+/// can say exactly what survives before the user confirms.
+async fn git_restore_preview_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<GitRestorePreviewQuery>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let ws = match git_ws(&st, q.workspace.as_deref()) {
+        Ok(w) => w,
+        Err((c, j)) => return (c, j).into_response(),
+    };
+    let rt = st.runtime();
+    match rt
+        .execute_tool(
+            "git",
+            json!({"op": "restore_preview", "ref": q.ref_}),
+            &ws.to_string_lossy(),
+        )
+        .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct ModelsQuery {
     #[serde(default)]
     pub kind: Option<String>,
@@ -3634,6 +3671,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/git/checkpoints", get(git_checkpoints_ep))
         .route("/api/git/checkpoint", post(git_checkpoint_ep))
         .route("/api/git/restore", post(git_restore_ep))
+        .route("/api/git/restore-preview", get(git_restore_preview_ep))
         .route("/api/approvals/pending", get(list_pending_approvals))
         .route("/api/approvals/history", get(approval_history))
         .route("/api/approvals/:id/decide", post(decide_approval))

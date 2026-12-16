@@ -114,7 +114,21 @@ export default function GitPanel() {
     setBusy(false);
   }
   async function restore(ref: string) {
-    if (!(await confirm({ title: "Restore checkpoint?", description: `Restore checkpoint ${ref}? This overwrites tracked files with that snapshot. Files created after the checkpoint are not deleted.`, confirmLabel: "Restore checkpoint", destructive: true }))) return;
+    let description = `Restore checkpoint ${ref}? This overwrites tracked files with that snapshot.`;
+    try {
+      const preview = await req(`/api/git/restore-preview?ref=${encodeURIComponent(ref)}`);
+      const untracked: string[] = Array.isArray(preview.untracked) ? preview.untracked : [];
+      const count = Number(preview.untracked_count ?? untracked.length);
+      if (count > 0) {
+        const shown = untracked.slice(0, 5);
+        description += ` ${count} untracked file${count === 1 ? "" : "s"} will remain untouched${shown.length ? `: ${shown.join(", ")}` : ""}${count > shown.length ? "…" : ""}.`;
+      } else {
+        description += " No untracked files will be left behind.";
+      }
+    } catch {
+      description += " Files created after the checkpoint are not deleted.";
+    }
+    if (!(await confirm({ title: "Restore checkpoint?", description, confirmLabel: "Restore checkpoint", destructive: true }))) return;
     setBusy(true);
     try {
       const r = await req("/api/git/restore", { method: "POST", body: JSON.stringify({ ref_: ref }) });

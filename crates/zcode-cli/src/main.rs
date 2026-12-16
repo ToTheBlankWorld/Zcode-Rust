@@ -439,6 +439,13 @@ async fn main() -> anyhow::Result<()> {
                 println!("credentials: env={} os-keyring={} (env overrides keyring; keys never stored in config/SQLite)", eff.api_key().is_some(), in_keyring);
             }
             println!("mode:      {:?}", cfg.permission_mode);
+            match Store::open(&cfg.db_path()) {
+                Ok(store) => match store.count_sessions() {
+                    Ok(n) => println!("sessions:  {n} stored conversations"),
+                    Err(e) => println!("sessions:  unavailable ({e})"),
+                },
+                Err(e) => println!("sessions:  unavailable ({e})"),
+            }
         }
         Some(Cmd::Init) => {
             cfg.save()?;

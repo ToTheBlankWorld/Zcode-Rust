@@ -77,12 +77,27 @@ export default function FileExplorer() {
     } catch (e: any) { setErr(String(e?.message ?? e)); }
   }
 
+  async function createFile() {
+    const n = window.prompt("New file name (in current folder):", "");
+    if (!n?.trim()) return;
+    const fname = n.trim();
+    if (fname.includes("/") || fname.includes("\\")) { setErr("Use a plain file name (no path separators)."); return; }
+    if (entries.includes(fname)) { setErr(`"${fname}" already exists.`); return; }
+    const rel = dir ? `${dir}/${fname}` : fname;
+    try {
+      await api.execTool("write_file", { path: rel, content: "" });
+      await load(dir);
+    } catch (e: any) { setErr(String(e?.message ?? e)); }
+  }
+
   return (
     <div>
       <div className="file-crumbs">
         <button onClick={() => void load("")}>⌂ root</button>
         {dir && <button onClick={() => void load(dir.split("/").slice(0, -1).join("/"))}>↑ up</button>}
         <span className="muted">{dir || "workspace"}</span>
+        <span className="spacer" />
+        <button onClick={() => void createFile()}>+ New file</button>
       </div>
       {err && <p className="muted error-text">{err}</p>}
       <div className="file-list">

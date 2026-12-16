@@ -33,7 +33,7 @@ import { Badge } from "./components/ui/badge";
 import { Skeleton } from "./components/ui/skeleton";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; toolId?: string; }
-interface SlashItem { name: string; desc: string; section: string; insert?: string }
+interface SlashItem { name: string; desc: string; section: string; insert?: string; prompt?: { server: string; name: string; args: { name: string; required: boolean }[] } }
 const SLASH_AGENTS: SlashItem[] = [
   { name: "general-purpose", desc: "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.", section: "Agents" },
   { name: "explore", desc: "Read-only search agent for broad fan-out searches.", section: "Agents" },
@@ -302,7 +302,7 @@ export default function App() {
   const [slashSkills, setSlashSkills] = useState<{ name: string; desc: string }[]>([]);
   const [slashPlugins, setSlashPlugins] = useState<{ name: string; desc: string; tools: string[]; hooks: string[]; caps: string[] }[]>([]);
   const [mentionBoards, setMentionBoards] = useState<{ name: string; strokes: number; points: number }[]>([]);
-  const [slashMcpPrompts, setSlashMcpPrompts] = useState<{ name: string; desc: string; server: string }[]>([]);
+  const [slashMcpPrompts, setSlashMcpPrompts] = useState<{ name: string; desc: string; server: string; args: { name: string; required: boolean }[] }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
@@ -611,7 +611,7 @@ export default function App() {
         } catch { /* ignore */ }
         try {
           const mp = await (await fetch(`${API_BASE}/api/mcp/prompts`)).json();
-          if (Array.isArray(mp.prompts)) setSlashMcpPrompts(mp.prompts.map((p: any) => ({ name: String(p.name), desc: String(p.description || `MCP prompt from ${p.server}`), server: String(p.server) })));
+          if (Array.isArray(mp.prompts)) setSlashMcpPrompts(mp.prompts.map((p: any) => ({ name: String(p.name), desc: String(p.description || `MCP prompt from ${p.server}`), server: String(p.server), args: (Array.isArray(p.arguments) ? p.arguments : []).map((a: any) => ({ name: String(a?.name ?? ""), required: a?.required === true })).filter((a: any) => a.name) })));
         } catch { /* ignore */ }
         await refreshSessions();
         const list = (await api.sessions()).sessions;
@@ -667,6 +667,24 @@ export default function App() {
     const cur = sessions.find((s) => s.id === id)?.title ?? "";
     const title = window.prompt("Rename conversation", cur);
     if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
+  }
+
+  function pickSlashItem(it: SlashItem) {
+    if (it.prompt) {
+      const obj: Record<string, string> = {};
+      for (const a of it.prompt.args) {
+        const v = window.prompt(`${a.name}${a.required ? " (required)" : " (optional)"} — value for MCP prompt ${it.prompt.name}:`, "");
+        if (v === null) return;
+        if (v) obj[a.name] = v;
+        else if (a.required) { pushToast(`Argument ${a.name} is required for ${it.prompt.name}`, "error"); return; }
+      }
+      const token = `@mcp-prompt:${it.prompt.server}:${it.prompt.name}` + (Object.keys(obj).length ? `:${encodeURIComponent(JSON.stringify(obj))}` : "");
+      setInput(`${token} `);
+    } else {
+      setInput(`${it.insert ?? `/${it.name}`} `);
+    }
+    setSlashMenu(null);
+    inputRef.current?.focus();
   }
 
   function pickMention(insert: string) {
@@ -775,9 +793,13 @@ export default function App() {
           sentText += `\n\n--- ${bits.join("\n")} ---`;
         }
       }
-      for (const m of text.matchAll(/@mcp-prompt:([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)/g)) {
+      for (const m of text.matchAll(/@mcp-prompt:([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)(?::([^\s]+))?/g)) {
         try {
-          const r = await (await fetch(`${API_BASE}/api/mcp/prompts/get?server=${encodeURIComponent(m[1])}&name=${encodeURIComponent(m[2])}`)).json();
+          let argsQs = "";
+          if (m[3]) {
+            try { argsQs = `&arguments=${encodeURIComponent(decodeURIComponent(m[3]))}`; } catch { /* malformed args: ignore */ }
+          }
+          const r = await (await fetch(`${API_BASE}/api/mcp/prompts/get?server=${encodeURIComponent(m[1])}&name=${encodeURIComponent(m[2])}${argsQs}`)).json();
           const msgs: any[] = Array.isArray(r.result?.messages) ? r.result.messages : [];
           const lines = msgs.map((x: any) => {
             const c = x?.content;
@@ -1408,7 +1430,7 @@ export default function App() {
                 const commands: SlashItem[] = [
                   ...SLASH_COMMANDS.map(([c, d]) => ({ name: c.slice(1), desc: d, section: "Commands" })),
                   ...customCommands.map((c) => ({ name: c, desc: "Custom command", section: "Commands" })),
-                  ...slashMcpPrompts.map((p) => ({ name: p.name, desc: p.desc, section: "Commands", insert: `@mcp-prompt:${p.server}:${p.name}` })),
+                  ...slashMcpPrompts.map((p) => ({ name: p.name, desc: p.desc, section: "Commands", prompt: { server: p.server, name: p.name, args: p.args } })),
                 ].filter(byQuery);
                 const skills: SlashItem[] = slashSkills.map((s) => ({ name: s.name, desc: s.desc, section: "Skills" })).filter(byQuery);
                 const agents: SlashItem[] = SLASH_AGENTS.filter(byQuery);
@@ -1436,7 +1458,7 @@ export default function App() {
                 if (slashMenu && slashMenu.items.length > 0) {
                   if (e.key === "ArrowDown") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx + 1) % m.items.length } : m)); return; }
                   if (e.key === "ArrowUp") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx - 1 + m.items.length) % m.items.length } : m)); return; }
-                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); const it = slashMenu.items[slashMenu.idx]; setInput(`${it.insert ?? `/${it.name}`} `); setSlashMenu(null); inputRef.current?.focus(); return; }
+                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); pickSlashItem(slashMenu.items[slashMenu.idx]); return; }
                   if (e.key === "Escape") { setSlashMenu(null); return; }
                 }
                 if (mention) {
@@ -1490,8 +1512,8 @@ export default function App() {
                             flat += 1;
                             const ii = flat;
                             return (
-                              <button type="button" key={`${section}-${it.name}`} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item slash-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setInput(`${it.insert ?? `/${it.name}`} `); setSlashMenu(null); inputRef.current?.focus(); }}>
-                                <span className="slash-label">{it.insert ? `@${it.name}` : `/${it.name}`}</span>
+                              <button type="button" key={`${section}-${it.name}`} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item slash-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); pickSlashItem(it); }}>
+                                <span className="slash-label">{it.prompt || it.insert ? `@${it.name}` : `/${it.name}`}</span>
                                 <span className="mention-desc">{it.desc}</span>
                               </button>
                             );

@@ -154,6 +154,11 @@ CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);")
         }
         Ok(())
     }
+    pub fn count_sessions(&self) -> Result<i64> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
     pub fn record_approval(&self, id: &str, tool: &str, risk: &str, decision: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute("INSERT OR REPLACE INTO approvals(id,tool,risk,decision,created_at) VALUES(?1,?2,?3,?4,?5)", params![id, tool, risk, decision, now_ms()])

@@ -155,6 +155,9 @@ pub struct McpPromptDef {
     pub description: String,
     #[serde(default)]
     pub server: String,
+    /// Declared prompt arguments (raw MCP objects: name/description/required).
+    #[serde(default)]
+    pub arguments: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -474,6 +477,11 @@ impl McpClient {
                         .unwrap_or("")
                         .to_string(),
                     server: self.name.clone(),
+                    arguments: p
+                        .get("arguments")
+                        .and_then(|x| x.as_array())
+                        .cloned()
+                        .unwrap_or_default(),
                 });
             }
             cursor = resp
@@ -801,6 +809,11 @@ impl McpService for HttpMcpClient {
                         .unwrap_or("")
                         .to_string(),
                     server: self.name.clone(),
+                    arguments: p
+                        .get("arguments")
+                        .and_then(|x| x.as_array())
+                        .cloned()
+                        .unwrap_or_default(),
                 });
             }
             cursor = resp
@@ -1207,6 +1220,9 @@ mod tests {
         assert_eq!(prompts[0].name, "greet");
         assert_eq!(prompts[0].server, "fake");
         assert!(prompts[0].description.contains("Greeting"));
+        assert_eq!(prompts[0].arguments.len(), 1);
+        assert_eq!(prompts[0].arguments[0]["name"], "who");
+        assert_eq!(prompts[0].arguments[0]["required"], true);
         let got = client
             .get_prompt("greet", json!({"who": "Ada"}))
             .await

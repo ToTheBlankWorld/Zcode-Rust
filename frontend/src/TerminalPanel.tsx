@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { API_BASE, WS_BASE } from "./api";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 
 export default function TerminalPanel({ embedded = false }: { embedded?: boolean }) {
@@ -25,6 +26,7 @@ export default function TerminalPanel({ embedded = false }: { embedded?: boolean
     const term = new Terminal({ cursorBlink: true, fontSize: 12, fontFamily: localStorage.getItem("zcode-terminal-font") || undefined, theme: { background: "#0d1117" } });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon());
     termRef.current = term;
     term.open(hostRef.current);
     fit.fit();

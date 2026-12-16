@@ -3198,6 +3198,73 @@ async fn restore_backup(
     }
 }
 
+#[derive(Deserialize)]
+pub struct FileCreateBody {
+    pub path: String,
+}
+
+/// Create an empty workspace file (Files pane "New file"). Direct endpoint
+/// rather than the agent tool path: tool execution in Ask mode waits for a
+/// chat approval that panel-initiated calls can never receive.
+async fn create_file_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<FileCreateBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let rel = body.path.trim().replace('\\', "/");
+    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|seg| seg == "..") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "path must be workspace-relative without '..'"})),
+        )
+            .into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let Ok(ws_canon) = std::fs::canonicalize(&ws) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "workspace unavailable"})),
+        )
+            .into_response();
+    };
+    let target = ws.join(&rel);
+    if target.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!("file '{rel}' already exists")})),
+        )
+            .into_response();
+    }
+    let Some(parent) = target.parent() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid path"})),
+        )
+            .into_response();
+    };
+    match std::fs::canonicalize(parent) {
+        Ok(parent_canon) if parent_canon.starts_with(&ws_canon) => {}
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "path escapes the workspace"})),
+            )
+                .into_response()
+        }
+    }
+    match std::fs::write(&target, b"") {
+        Ok(()) => Json(json!({"created": rel})).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -3237,6 +3304,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
         .route("/api/files/raw", get(get_raw_file))
+        .route("/api/files/create", post(create_file_ep))
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
         .route("/api/extensions/install", post(install_plugin))
         .route("/api/extensions/install-skill", post(install_skill))
@@ -3832,6 +3900,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(none["results"].as_array().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_create_roundtrip() {
+        let (base, dir) = spawn_test_server("filecreate").await;
+        let client = reqwest::Client::new();
+        let ok = client
+            .post(format!("{base}/api/files/create"))
+            .json(&json!({"path": "notes-test.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status().as_u16(), 200);
+        assert!(dir.join("notes-test.txt").exists());
+        let dup = client
+            .post(format!("{base}/api/files/create"))
+            .json(&json!({"path": "notes-test.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup.status().as_u16(), 409);
+        let evil = client
+            .post(format!("{base}/api/files/create"))
+            .json(&json!({"path": "../evil.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(evil.status().as_u16(), 400);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -85,7 +85,8 @@ export default function FileExplorer() {
     if (entries.includes(fname)) { setErr(`"${fname}" already exists.`); return; }
     const rel = dir ? `${dir}/${fname}` : fname;
     try {
-      await api.execTool("write_file", { path: rel, content: "" });
+      const r = await fetch(`${API_BASE}/api/files/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: rel }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`);
       setNewName(null);
       await load(dir);
     } catch (e: any) { setErr(String(e?.message ?? e)); }

@@ -1539,7 +1539,7 @@ export default function App() {
             {slashMenu && (
               <div className="mention-menu slash" role="listbox" aria-label="Commands and capabilities">
                 {promptPick && (
-                  <form className="prompt-args-form" onSubmit={(e) => { e.preventDefault(); submitPromptPick(); }}>
+                  <div className="prompt-args-form">
                     <div className="prompt-args-title">MCP prompt <strong>{promptPick.name}</strong> <span className="muted">from {promptPick.server}</span></div>
                     {promptPick.args.map((a, i) => (
                       <label key={a.name} className="prompt-args-field">
@@ -1548,7 +1548,10 @@ export default function App() {
                           autoFocus={i === 0}
                           value={promptPick.values[a.name] ?? ""}
                           onChange={(e) => setPromptPick((p) => (p ? { ...p, values: { ...p.values, [a.name]: e.target.value } } : p))}
-                          onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setPromptPick(null); } }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") { e.preventDefault(); setPromptPick(null); }
+                            if (e.key === "Enter") { e.preventDefault(); submitPromptPick(); }
+                          }}
                           aria-label={`Prompt argument ${a.name}`}
                           placeholder={a.name}
                         />
@@ -1557,9 +1560,9 @@ export default function App() {
                     <div className="prompt-args-actions">
                       <Button type="button" size="sm" variant="ghost" onClick={() => setPromptPick(null)}>Cancel</Button>
                       <span className="spacer" />
-                      <Button type="submit" size="sm">Use prompt</Button>
+                      <Button type="button" size="sm" onClick={submitPromptPick}>Use prompt</Button>
                     </div>
-                  </form>
+                  </div>
                 )}
                 <div className="slash-list">
                   {(() => {

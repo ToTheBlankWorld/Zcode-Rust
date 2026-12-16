@@ -77,15 +77,16 @@ export default function FileExplorer() {
     } catch (e: any) { setErr(String(e?.message ?? e)); }
   }
 
+  const [newName, setNewName] = useState<string | null>(null);
   async function createFile() {
-    const n = window.prompt("New file name (in current folder):", "");
-    if (!n?.trim()) return;
-    const fname = n.trim();
+    if (newName === null || !newName.trim()) { setNewName(null); return; }
+    const fname = newName.trim();
     if (fname.includes("/") || fname.includes("\\")) { setErr("Use a plain file name (no path separators)."); return; }
     if (entries.includes(fname)) { setErr(`"${fname}" already exists.`); return; }
     const rel = dir ? `${dir}/${fname}` : fname;
     try {
       await api.execTool("write_file", { path: rel, content: "" });
+      setNewName(null);
       await load(dir);
     } catch (e: any) { setErr(String(e?.message ?? e)); }
   }
@@ -97,8 +98,15 @@ export default function FileExplorer() {
         {dir && <button onClick={() => void load(dir.split("/").slice(0, -1).join("/"))}>↑ up</button>}
         <span className="muted">{dir || "workspace"}</span>
         <span className="spacer" />
-        <button onClick={() => void createFile()}>+ New file</button>
+        <button onClick={() => setNewName("")}>+ New file</button>
       </div>
+      {newName !== null && (
+        <form className="file-new-form" onSubmit={(e) => { e.preventDefault(); void createFile(); }}>
+          <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewName(null); }} placeholder="file name (current folder)" aria-label="New file name" />
+          <button type="submit">Create</button>
+          <button type="button" onClick={() => setNewName(null)}>Cancel</button>
+        </form>
+      )}
       {err && <p className="muted error-text">{err}</p>}
       <div className="file-list">
         {entries.map((e) => (

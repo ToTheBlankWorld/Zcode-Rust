@@ -697,20 +697,32 @@ export default function App() {
     if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
   }
 
+  const [promptPick, setPromptPick] = useState<{ server: string; name: string; args: { name: string; required: boolean }[]; values: Record<string, string> } | null>(null);
+  useEffect(() => { if (!slashMenu) setPromptPick(null); }, [slashMenu]);
   function pickSlashItem(it: SlashItem) {
+    if (it.prompt && it.prompt.args.length > 0) {
+      setPromptPick({ server: it.prompt.server, name: it.prompt.name, args: it.prompt.args, values: {} });
+      return;
+    }
     if (it.prompt) {
-      const obj: Record<string, string> = {};
-      for (const a of it.prompt.args) {
-        const v = window.prompt(`${a.name}${a.required ? " (required)" : " (optional)"} — value for MCP prompt ${it.prompt.name}:`, "");
-        if (v === null) return;
-        if (v) obj[a.name] = v;
-        else if (a.required) { pushToast(`Argument ${a.name} is required for ${it.prompt.name}`, "error"); return; }
-      }
-      const token = `@mcp-prompt:${it.prompt.server}:${it.prompt.name}` + (Object.keys(obj).length ? `:${encodeURIComponent(JSON.stringify(obj))}` : "");
-      setInput(`${token} `);
+      setInput(`@mcp-prompt:${it.prompt.server}:${it.prompt.name} `);
     } else {
       setInput(`${it.insert ?? `/${it.name}`} `);
     }
+    setSlashMenu(null);
+    inputRef.current?.focus();
+  }
+  function submitPromptPick() {
+    if (!promptPick) return;
+    const obj: Record<string, string> = {};
+    for (const a of promptPick.args) {
+      const v = (promptPick.values[a.name] ?? "").trim();
+      if (v) obj[a.name] = v;
+      else if (a.required) { pushToast(`Argument ${a.name} is required for ${promptPick.name}`, "error"); return; }
+    }
+    const token = `@mcp-prompt:${promptPick.server}:${promptPick.name}` + (Object.keys(obj).length ? `:${encodeURIComponent(JSON.stringify(obj))}` : "");
+    setInput(`${token} `);
+    setPromptPick(null);
     setSlashMenu(null);
     inputRef.current?.focus();
   }
@@ -1526,6 +1538,29 @@ export default function App() {
               }} />
             {slashMenu && (
               <div className="mention-menu slash" role="listbox" aria-label="Commands and capabilities">
+                {promptPick && (
+                  <form className="prompt-args-form" onSubmit={(e) => { e.preventDefault(); submitPromptPick(); }}>
+                    <div className="prompt-args-title">MCP prompt <strong>{promptPick.name}</strong> <span className="muted">from {promptPick.server}</span></div>
+                    {promptPick.args.map((a, i) => (
+                      <label key={a.name} className="prompt-args-field">
+                        <span>{a.name}{a.required ? " (required)" : " (optional)"}</span>
+                        <input
+                          autoFocus={i === 0}
+                          value={promptPick.values[a.name] ?? ""}
+                          onChange={(e) => setPromptPick((p) => (p ? { ...p, values: { ...p.values, [a.name]: e.target.value } } : p))}
+                          onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setPromptPick(null); } }}
+                          aria-label={`Prompt argument ${a.name}`}
+                          placeholder={a.name}
+                        />
+                      </label>
+                    ))}
+                    <div className="prompt-args-actions">
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setPromptPick(null)}>Cancel</Button>
+                      <span className="spacer" />
+                      <Button type="submit" size="sm">Use prompt</Button>
+                    </div>
+                  </form>
+                )}
                 <div className="slash-list">
                   {(() => {
                     let flat = -1;

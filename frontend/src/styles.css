@@ -852,3 +852,14 @@ button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, trans
 .wb-colors { display: flex; gap: 6px; margin-bottom: 8px; }
 .wb-swatch { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border); cursor: pointer; padding: 0; }
 .wb-swatch.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* MCP prompt argument form (inline in slash panel) */
+.prompt-args-form { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-bottom: 1px solid var(--border); }
+.prompt-args-title { font-size: 12.5px; color: var(--dim); }
+.prompt-args-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+.prompt-args-field input { background: var(--input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 6px 10px; font: inherit; font-size: 13px; }
+.prompt-args-actions { display: flex; align-items: center; gap: 8px; }
+
+.file-new-form { display: flex; gap: 6px; align-items: center; padding: 4px 2px 8px; }
+.file-new-form input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 5px 9px; font: inherit; font-size: 12.5px; }
+.file-new-form button { background: var(--surface-hover); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 5px 10px; cursor: pointer; font-size: 12.5px; }

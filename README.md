@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
   <img src="https://img.shields.io/badge/Rust-stable-orange" alt="Rust" />
   <img src="https://img.shields.io/badge/Tauri-2-FFC131" alt="Tauri 2" />
-  <img src="https://img.shields.io/badge/Version-0.1.0--rc51-red" alt="Version 0.1.0-rc51" />
+  <img src="https://img.shields.io/badge/Version-0.1.0--rc52-red" alt="Version 0.1.0-rc52" />
 </p>
 
 <p align="center">
@@ -107,7 +107,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 
 ## 📥 Installation (Windows)
 
-1. Run the installer — `Zcode-Rust_0.1.0-rc51_x64-setup.exe` (unsigned;
+1. Run the installer — `Zcode-Rust_0.1.0-rc52_x64-setup.exe` (unsigned;
    SmartScreen → *More info → Run anyway*):
    `apps/desktop/src-tauri/target/release/bundle/nsis/`
 2. Launch **Zcode-Rust** — the embedded backend starts automatically.
@@ -171,7 +171,7 @@ logs, or API responses. Details: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
 
 ## 📦 Release status
 
-- **Current:** `v0.1.0-rc51` — live-verified against OpenRouter/Muse Ember 1.1
+- **Current:** `v0.1.0-rc52` — live-verified against OpenRouter/Muse Ember 1.1
 - **Installer:** unsigned Authenticode (no signing certificate in this
   environment); signed in-app updates are live since rc18 via GitHub Releases
 - **Attribution:** Apache-2.0 ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) —

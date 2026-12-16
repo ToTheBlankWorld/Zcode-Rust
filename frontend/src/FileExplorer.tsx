@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, API_BASE } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, API_BASE, WS_BASE } from "./api";
 import { IconFolder } from "./icons";
 import { codeLineNumbersEnabled, renderCodeLines } from "./codeHighlight";
 
@@ -25,6 +25,39 @@ export default function FileExplorer() {
     } catch (e: any) { setErr(String(e?.message ?? e)); }
   }
   useEffect(() => { void load(""); }, []);
+
+  // Live-refresh on external workspace changes (server file watcher /ws/files):
+  // reload the current directory and re-read an open preview when its file changes.
+  const dirRef = useRef("");
+  const previewRef = useRef<typeof preview>(null);
+  useEffect(() => { dirRef.current = dir; }, [dir]);
+  useEffect(() => { previewRef.current = preview; }, [preview]);
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let timer: number | undefined;
+    let closed = false;
+    const connect = () => {
+      try { ws = new WebSocket(`${WS_BASE}/ws/files`); } catch { return; }
+      ws.onmessage = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          void load(dirRef.current);
+          const pv = previewRef.current;
+          if (pv && !pv.image) {
+            void api.execTool("read_file", { path: pv.path })
+              .then((r) => setPreview({ path: pv.path, text: String(r.result?.content ?? ""), html: pv.html }))
+              .catch(() => { /* file may have been deleted; keep last preview */ });
+          }
+        }, 250);
+      };
+      ws.onclose = () => {
+        if (!closed) window.setTimeout(connect, 3000);
+      };
+    };
+    connect();
+    return () => { closed = true; window.clearTimeout(timer); ws?.close(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function open(entry: string) {
     const rel = dir ? `${dir}/${entry.replace(/\/$/, "")}` : entry.replace(/\/$/, "");

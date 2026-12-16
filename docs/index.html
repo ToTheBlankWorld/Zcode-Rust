@@ -177,7 +177,7 @@
         <div class="brand-sub">Rust-native coding workspace</div>
       </div>
       <div class="masthead-meta" aria-label="Release facts">
-        <div><div class="k">Version</div><div class="v">v0.1.0-rc49</div></div>
+        <div><div class="k">Version</div><div class="v">v0.1.0-rc50</div></div>
         <div><div class="k">Platform</div><div class="v">Windows · Tauri 2</div></div>
         <div><div class="k">Status</div><div class="v rust">Live-verified</div></div>
       </div>
@@ -210,7 +210,7 @@
         What it cannot do yet is stated plainly below.
       </p>
       <div class="cta-row">
-        <a class="btn btn-solid" href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc49/Zcode-Rust_0.1.0-rc49_x64-setup.exe">Download installer · rc17</a>
+        <a class="btn btn-solid" href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc50/Zcode-Rust_0.1.0-rc50_x64-setup.exe">Download installer · rc17</a>
         <a class="btn btn-ghost" href="https://github.com/ToTheBlankWorld/Zcode-Rust/blob/main/README.md">Read the manual</a>
       </div>
       <div class="spec-strip" role="list" aria-label="Key specifications">
@@ -282,16 +282,16 @@
 
   <!-- ================= DOWNLOAD ================= -->
   <section class="block wrap" id="download" aria-labelledby="download-h">
-    <div class="sec-head"><span class="sec-no">§ 04</span><h2 class="sec" id="download-h">Download v0.1.0-rc49</h2></div>
+    <div class="sec-head"><span class="sec-no">§ 04</span><h2 class="sec" id="download-h">Download v0.1.0-rc50</h2></div>
     <p class="sec-note">Official release assets, built from this source tree and published on GitHub Releases. The installer is <strong>unsigned</strong> for this release candidate — verify downloads against <code>SHA256SUMS.txt</code>.</p>
     <div class="table-wrap">
       <table>
         <caption>Release assets</caption>
         <thead><tr><th scope="col">File</th><th scope="col">Description</th><th scope="col"></th></tr></thead>
         <tbody>
-          <tr><td class="k">Zcode-Rust_0.1.0-rc49_x64-setup.exe</td><td>Windows installer (recommended)</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc49/Zcode-Rust_0.1.0-rc49_x64-setup.exe">Download ↓</a></td></tr>
-          <tr><td class="k">Zcode-Rust.exe</td><td>Portable app executable — no install needed</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc49/Zcode-Rust.exe">Download ↓</a></td></tr>
-          <tr><td class="k">SHA256SUMS.txt</td><td>Checksums for both files</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc49/SHA256SUMS.txt">Download ↓</a></td></tr>
+          <tr><td class="k">Zcode-Rust_0.1.0-rc50_x64-setup.exe</td><td>Windows installer (recommended)</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc50/Zcode-Rust_0.1.0-rc50_x64-setup.exe">Download ↓</a></td></tr>
+          <tr><td class="k">Zcode-Rust.exe</td><td>Portable app executable — no install needed</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc50/Zcode-Rust.exe">Download ↓</a></td></tr>
+          <tr><td class="k">SHA256SUMS.txt</td><td>Checksums for both files</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases/download/v0.1.0-rc50/SHA256SUMS.txt">Download ↓</a></td></tr>
           <tr><td class="k">All releases</td><td>Previous release candidates (rc1–rc5)</td><td><a href="https://github.com/ToTheBlankWorld/Zcode-Rust/releases">Browse →</a></td></tr>
         </tbody>
       </table>
@@ -310,7 +310,7 @@
           <tr><td class="k">Live model</td><td>OpenRouter · <code>meta/muse-ember-1.1:free</code> — chat, multi-turn, tool calls, bug fix, approvals, cancellation</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Dependency audit</td><td><code>cargo audit</code> clean · <code>npm audit</code> 0 vulnerabilities</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Desktop launch</td><td>Debug + release builds launched; embedded backend autostarts; clean shutdown verified</td><td class="ok">Pass</td></tr>
-          <tr><td class="k">Installer</td><td>NSIS · 5,668,769 bytes · SHA-256 below · install → launch → upgrade-preserves-data → uninstall all exercised</td><td class="ok">Pass</td></tr>
+          <tr><td class="k">Installer</td><td>NSIS · 5,680,278 bytes · SHA-256 below · install → launch → upgrade-preserves-data → uninstall all exercised</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Signing</td><td>Unsigned — no Authenticode certificate in this environment; pipeline is wired for the owner’s certificate</td><td>Pending owner</td></tr>
           <tr><td class="k">Auto-update</td><td>Live since rc18 — production Ed25519 keypair, HTTPS GitHub Releases endpoint; rc18→rc19→rc20 in-place upgrades exercised (signature verified natively)</td><td class="ok">Pass</td></tr>
           <tr><td class="k">Plugin network</td><td>Capability-gated (default-deny) with audit logging; OS-level network isolation is <em>not</em> enforced — documented residual risk</td><td>Documented</td></tr>
@@ -318,7 +318,7 @@
       </table>
       <button class="copy-btn" id="copy-sha" type="button">Copy installer SHA-256</button>
     </div>
-    <p class="mono" id="sha" style="margin-top:14px;color:var(--ink-faint)">SHA-256&nbsp;&nbsp;A580BD9EE1FBB57D06D5E5CD133D9725A888F186513153E105EBC8B4782F36EF</p>
+    <p class="mono" id="sha" style="margin-top:14px;color:var(--ink-faint)">SHA-256&nbsp;&nbsp;49C23A1223A8CC7A6FFE4513D1A3D9A6ED95DA8E58B7A6F7D4B7B93DDBFB4F38</p>
     <p class="mono" id="copy-status" role="status" aria-live="polite" style="color:var(--rust-deep)"></p>
   </section>
 
@@ -366,7 +366,7 @@
 <footer>
   <div class="wrap foot-grid">
     <div>
-      <span class="mono">Zcode-Rust · v0.1.0-rc49</span>
+      <span class="mono">Zcode-Rust · v0.1.0-rc50</span>
       Apache-2.0. A clean-room Rust reimplementation inspired by the original
       ZCode project (also Apache-2.0); no original source code is included.
       Icon: derivative of the original Z artwork, recolored.
@@ -385,7 +385,7 @@
   var status = document.getElementById("copy-status");
   if (btn) {
     btn.addEventListener("click", function () {
-      var sha = "A580BD9EE1FBB57D06D5E5CD133D9725A888F186513153E105EBC8B4782F36EF";
+      var sha = "49C23A1223A8CC7A6FFE4513D1A3D9A6ED95DA8E58B7A6F7D4B7B93DDBFB4F38";
       function done(ok) { status.textContent = ok ? "SHA-256 copied to clipboard." : "Copy failed — select the hash above manually."; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(sha).then(function () { done(true); }, function () { done(false); });

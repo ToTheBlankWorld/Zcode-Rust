@@ -292,7 +292,13 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
     notes_path.write_text(notes, encoding="utf-8")
     print(f"staged: {stage}")
 
-    # 5. tag + GitHub release
+    # 5. smoke the staged installer BEFORE tagging/publishing anything:
+    # a broken installer must never reach the release page.
+    if args.smoke:
+        if smoke_installer(stage / inst.name) != 0:
+            sys.exit("smoke failed — aborting before tag/release (docs commits already pushed; fix and re-run with --skip-build)")
+
+    # 6. tag + GitHub release
     run(["git", "tag", "-a", f"v{new_ver}", "-m", f"Zcode-Rust v{new_ver} (unsigned Authenticode; signed updater)"], cwd=REPO)
     run(["git", "push", "origin", f"v{new_ver}"], cwd=REPO)
     run(["gh", "release", "create", f"v{new_ver}", "--verify-tag", "--title", f"Zcode-Rust v{new_ver}",
@@ -300,7 +306,7 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
          str(stage / inst.name), str(stage / "Zcode-Rust.exe"), str(stage / "SHA256SUMS.txt"),
          str(stage / "latest.json"), str(stage / (inst.name + ".sig"))], cwd=REPO)
 
-    # 6. verify digests + Pages
+    # 7. verify digests + Pages
     time.sleep(5)
     out = subprocess.run(["gh", "release", "view", f"v{new_ver}", "--repo", "ToTheBlankWorld/Zcode-Rust",
                           "--json", "tagName,url,assets"], capture_output=True, text=True)
@@ -315,7 +321,7 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
             print(f"asset {a['name']} size={a['size']} {'MATCH' if good else 'MISMATCH'}")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     pages_ok = False
-    for _ in range(24):
+    for _ in range(48):
         try:
             req = urllib.request.Request(f"https://totheblankworld.github.io/Zcode-Rust/?v={new_ver}", headers={"User-Agent": "Mozilla/5.0"})
             with opener.open(req, timeout=15) as r:
@@ -328,8 +334,6 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
         time.sleep(5)
     print(f"pages updated: {pages_ok}")
     print(f"release: {rel['url']}")
-    if args.smoke and ok and pages_ok:
-        return smoke_installer(stage / inst.name) or 0
     return 0 if (ok and pages_ok) else 1
 
 

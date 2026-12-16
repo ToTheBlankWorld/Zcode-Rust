@@ -33,7 +33,7 @@ import { Badge } from "./components/ui/badge";
 import { Skeleton } from "./components/ui/skeleton";
 
 interface UiMsg { role: string; content: string; toolName?: string; success?: boolean; toolId?: string; }
-interface SlashItem { name: string; desc: string; section: string }
+interface SlashItem { name: string; desc: string; section: string; insert?: string }
 const SLASH_AGENTS: SlashItem[] = [
   { name: "general-purpose", desc: "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.", section: "Agents" },
   { name: "explore", desc: "Read-only search agent for broad fan-out searches.", section: "Agents" },
@@ -302,6 +302,7 @@ export default function App() {
   const [slashSkills, setSlashSkills] = useState<{ name: string; desc: string }[]>([]);
   const [slashPlugins, setSlashPlugins] = useState<{ name: string; desc: string; tools: string[]; hooks: string[]; caps: string[] }[]>([]);
   const [mentionBoards, setMentionBoards] = useState<{ name: string; strokes: number; points: number }[]>([]);
+  const [slashMcpPrompts, setSlashMcpPrompts] = useState<{ name: string; desc: string; server: string }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
@@ -608,6 +609,10 @@ export default function App() {
           const wb = await (await fetch(`${API_BASE}/api/whiteboards`)).json();
           if (Array.isArray(wb.boards)) setMentionBoards(wb.boards.map((b: any) => ({ name: String(b.name), strokes: Number(b.strokes ?? 0), points: Number(b.points ?? 0) })));
         } catch { /* ignore */ }
+        try {
+          const mp = await (await fetch(`${API_BASE}/api/mcp/prompts`)).json();
+          if (Array.isArray(mp.prompts)) setSlashMcpPrompts(mp.prompts.map((p: any) => ({ name: String(p.name), desc: String(p.description || `MCP prompt from ${p.server}`), server: String(p.server) })));
+        } catch { /* ignore */ }
         await refreshSessions();
         const list = (await api.sessions()).sessions;
         if (list[0]) await loadSession(list[0].id);
@@ -770,6 +775,19 @@ export default function App() {
           sentText += `\n\n--- ${bits.join("\n")} ---`;
         }
       }
+      for (const m of text.matchAll(/@mcp-prompt:([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)/g)) {
+        try {
+          const r = await (await fetch(`${API_BASE}/api/mcp/prompts/get?server=${encodeURIComponent(m[1])}&name=${encodeURIComponent(m[2])}`)).json();
+          const msgs: any[] = Array.isArray(r.result?.messages) ? r.result.messages : [];
+          const lines = msgs.map((x: any) => {
+            const c = x?.content;
+            if (typeof c === "string") return `${x.role ?? "user"}: ${c}`;
+            if (c && typeof c === "object") return `${x.role ?? "user"}: ${String(c.text ?? JSON.stringify(c))}`;
+            return "";
+          }).filter(Boolean);
+          if (lines.length) sentText += `\n\n--- MCP prompt ${m[2]} (from ${m[1]}) ---\n${lines.join("\n").slice(0, 8000)}`;
+        } catch { /* unknown prompt: ignore */ }
+      }
       for (const m of text.matchAll(/@whiteboard:([A-Za-z0-9._-]+)/g)) {
         try {
           const r = await fetch(`${API_BASE}/api/whiteboards/${encodeURIComponent(m[1])}`);
@@ -779,8 +797,8 @@ export default function App() {
             let points = 0;
             let minX = 1, minY = 1, maxX = 0, maxY = 0;
             for (const s of strokes) {
-              if (!Array.isArray(s)) continue;
-              for (const p of s) {
+              const pts: unknown[] = Array.isArray(s) ? s : (Array.isArray((s as any)?.p) ? (s as any).p : []);
+              for (const p of pts) {
                 if (Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number") {
                   points++;
                   minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
@@ -797,20 +815,21 @@ export default function App() {
               if (ctx) {
                 ctx.fillStyle = "#2b2b2b";
                 ctx.fillRect(0, 0, cv.width, cv.height);
-                ctx.strokeStyle = "#e8e8e8";
                 ctx.lineWidth = 3;
                 ctx.lineCap = "round";
                 ctx.lineJoin = "round";
                 for (const s of strokes) {
-                  if (!Array.isArray(s) || s.length === 0) continue;
+                  const pts: any[] = Array.isArray(s) ? s : (Array.isArray((s as any)?.p) ? (s as any).p : []);
+                  if (pts.length === 0) continue;
+                  ctx.strokeStyle = Array.isArray(s) ? "#e8e8e8" : String((s as any)?.c ?? "#e8e8e8");
                   ctx.beginPath();
-                  const first = s[0] as any;
+                  const first = pts[0] as any;
                   ctx.moveTo(Number(first?.[0] ?? 0) * cv.width, Number(first?.[1] ?? 0) * cv.height);
-                  for (let i = 1; i < s.length; i++) {
-                    const pt = s[i] as any;
+                  for (let i = 1; i < pts.length; i++) {
+                    const pt = pts[i] as any;
                     ctx.lineTo(Number(pt?.[0] ?? 0) * cv.width, Number(pt?.[1] ?? 0) * cv.height);
                   }
-                  if (s.length === 1) ctx.lineTo(Number(first?.[0] ?? 0) * cv.width + 0.1, Number(first?.[1] ?? 0) * cv.height);
+                  if (pts.length === 1) ctx.lineTo(Number(first?.[0] ?? 0) * cv.width + 0.1, Number(first?.[1] ?? 0) * cv.height);
                   ctx.stroke();
                 }
                 imagePaths.push(cv.toDataURL("image/png"));
@@ -828,7 +847,7 @@ export default function App() {
           if (lines.length) sentText += `\n\n--- Context from session "${session.title}" ---\n${lines.join("\n").slice(0, 8000)}`;
         } catch { /* unknown session: ignore */ }
       }
-      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|plugin|whiteboard|session):/.test(p)))];
+      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|plugin|whiteboard|mcp-prompt|session):/.test(p)))];
       for (const p of paths) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(p)) {
           sentText += `\n\n[Attached image: @${p}]`;
@@ -1389,6 +1408,7 @@ export default function App() {
                 const commands: SlashItem[] = [
                   ...SLASH_COMMANDS.map(([c, d]) => ({ name: c.slice(1), desc: d, section: "Commands" })),
                   ...customCommands.map((c) => ({ name: c, desc: "Custom command", section: "Commands" })),
+                  ...slashMcpPrompts.map((p) => ({ name: p.name, desc: p.desc, section: "Commands", insert: `@mcp-prompt:${p.server}:${p.name}` })),
                 ].filter(byQuery);
                 const skills: SlashItem[] = slashSkills.map((s) => ({ name: s.name, desc: s.desc, section: "Skills" })).filter(byQuery);
                 const agents: SlashItem[] = SLASH_AGENTS.filter(byQuery);
@@ -1416,7 +1436,7 @@ export default function App() {
                 if (slashMenu && slashMenu.items.length > 0) {
                   if (e.key === "ArrowDown") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx + 1) % m.items.length } : m)); return; }
                   if (e.key === "ArrowUp") { e.preventDefault(); setSlashMenu((m) => (m ? { ...m, idx: (m.idx - 1 + m.items.length) % m.items.length } : m)); return; }
-                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); setInput(`/${slashMenu.items[slashMenu.idx].name} `); setSlashMenu(null); inputRef.current?.focus(); return; }
+                  if ((e.key === "Enter" || e.key === "Tab") && slashMenu.items[slashMenu.idx]) { e.preventDefault(); const it = slashMenu.items[slashMenu.idx]; setInput(`${it.insert ?? `/${it.name}`} `); setSlashMenu(null); inputRef.current?.focus(); return; }
                   if (e.key === "Escape") { setSlashMenu(null); return; }
                 }
                 if (mention) {
@@ -1470,8 +1490,8 @@ export default function App() {
                             flat += 1;
                             const ii = flat;
                             return (
-                              <button type="button" key={`${section}-${it.name}`} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item slash-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setInput(`/${it.name} `); setSlashMenu(null); inputRef.current?.focus(); }}>
-                                <span className="slash-label">/{it.name}</span>
+                              <button type="button" key={`${section}-${it.name}`} role="option" aria-selected={ii === slashMenu.idx} className={`mention-item slash-item ${ii === slashMenu.idx ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); setInput(`${it.insert ?? `/${it.name}`} `); setSlashMenu(null); inputRef.current?.focus(); }}>
+                                <span className="slash-label">{it.insert ? `@${it.name}` : `/${it.name}`}</span>
                                 <span className="mention-desc">{it.desc}</span>
                               </button>
                             );

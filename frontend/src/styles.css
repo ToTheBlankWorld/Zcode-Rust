@@ -847,3 +847,8 @@ button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, trans
 .content-hit-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .content-hit-snippet { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .models-test-msg { font-size: 12.5px; margin: 2px 0 8px; }
+
+/* whiteboard stroke colors */
+.wb-colors { display: flex; gap: 6px; margin-bottom: 8px; }
+.wb-swatch { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border); cursor: pointer; padding: 0; }
+.wb-swatch.active { outline: 2px solid var(--accent); outline-offset: 1px; }

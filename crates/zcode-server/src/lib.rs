@@ -1112,6 +1112,55 @@ async fn discover_mcp(State(st): State<AppState>) -> impl IntoResponse {
     let (tools, errors) = st.mcp.discover_all().await;
     Json(json!({"tools": tools, "diagnostics": errors})).into_response()
 }
+
+async fn discover_mcp_prompts(State(st): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let (prompts, errors) = st.mcp.discover_prompts().await;
+    Json(json!({"prompts": prompts, "diagnostics": errors})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct McpPromptGetQuery {
+    pub server: String,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Option<String>,
+}
+
+async fn get_mcp_prompt(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<McpPromptGetQuery>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let arguments: Value = match &q.arguments {
+        Some(s) if !s.trim().is_empty() => match serde_json::from_str(s) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": format!("invalid arguments JSON: {e}")})),
+                )
+                    .into_response()
+            }
+        },
+        _ => json!({}),
+    };
+    match st.mcp.get_prompt(&q.server, &q.name, arguments).await {
+        Ok(result) => {
+            Json(json!({"server": q.server, "name": q.name, "result": result})).into_response()
+        }
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
 async fn ping_mcp_server(
     State(st): State<AppState>,
     Path(name): Path<String>,
@@ -2844,11 +2893,42 @@ fn board_counts(v: &Value) -> (usize, usize) {
     let Some(strokes) = v.get("strokes").and_then(|s| s.as_array()) else {
         return (0, 0);
     };
+    // Strokes are either legacy point arrays or {c, p} colored objects.
     let points: usize = strokes
         .iter()
-        .map(|s| s.as_array().map(|a| a.len()).unwrap_or(0))
+        .map(|s| {
+            if let Some(a) = s.as_array() {
+                a.len()
+            } else if let Some(p) = s.get("p").and_then(|x| x.as_array()) {
+                p.len()
+            } else {
+                0
+            }
+        })
         .sum();
     (strokes.len(), points)
+}
+
+fn valid_stroke_shape(s: &Value) -> bool {
+    fn pairs_ok(v: &Value) -> bool {
+        v.as_array()
+            .map(|pts| {
+                pts.iter().all(|p| {
+                    p.as_array()
+                        .map(|pair| pair.len() == 2 && pair.iter().all(|n| n.is_number()))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    }
+    if s.as_array().is_some() {
+        return pairs_ok(s);
+    }
+    // Colored stroke object: {"c": "#rrggbb", "p": [[x, y], ...]}
+    match s.get("p") {
+        Some(p) => pairs_ok(p) && s.get("c").map(|c| c.is_string()).unwrap_or(true),
+        None => false,
+    }
 }
 
 async fn list_whiteboards(State(st): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
@@ -2942,19 +3022,7 @@ async fn save_whiteboard(
     let strokes_ok = body
         .strokes
         .as_array()
-        .map(|arr| {
-            arr.iter().all(|s| {
-                s.as_array()
-                    .map(|pts| {
-                        pts.iter().all(|p| {
-                            p.as_array()
-                                .map(|pair| pair.len() == 2 && pair.iter().all(|n| n.is_number()))
-                                .unwrap_or(false)
-                        })
-                    })
-                    .unwrap_or(false)
-            })
-        })
+        .map(|arr| arr.iter().all(valid_stroke_shape))
         .unwrap_or(false);
     if !strokes_ok {
         return (
@@ -3193,6 +3261,8 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/mcp/servers/:name/tools", get(list_mcp_tools))
         .route("/api/mcp/servers/:name/ping", post(ping_mcp_server))
         .route("/api/mcp/discover", get(discover_mcp))
+        .route("/api/mcp/prompts", get(discover_mcp_prompts))
+        .route("/api/mcp/prompts/get", get(get_mcp_prompt))
         .route("/api/extensions", get(list_extensions))
         .route("/api/extensions/toggle", post(toggle_extension))
         .route(
@@ -3771,7 +3841,7 @@ mod tests {
         let client = reqwest::Client::new();
         let saved: Value = client
             .post(format!("{base}/api/whiteboards"))
-            .json(&json!({"name": "sketch1", "strokes": [[[0.1, 0.2], [0.3, 0.4]], [[0.5, 0.5]]]}))
+            .json(&json!({"name": "sketch1", "strokes": [[[0.1, 0.2], [0.3, 0.4]], [[0.5, 0.5]], {"c": "#f74c00", "p": [[0.9, 0.9]]}]}))
             .send()
             .await
             .unwrap()
@@ -3779,7 +3849,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(saved["saved"], "sketch1");
-        assert_eq!(saved["strokes"], 2);
+        assert_eq!(saved["strokes"], 3);
         let list: Value = client
             .get(format!("{base}/api/whiteboards"))
             .send()
@@ -3789,8 +3859,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(list["boards"][0]["name"], "sketch1");
-        assert_eq!(list["boards"][0]["strokes"], 2);
-        assert_eq!(list["boards"][0]["points"], 3);
+        assert_eq!(list["boards"][0]["strokes"], 3);
+        assert_eq!(list["boards"][0]["points"], 4);
         let one: Value = client
             .get(format!("{base}/api/whiteboards/sketch1"))
             .send()
@@ -3799,7 +3869,8 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(one["strokes"].as_array().unwrap().len(), 2);
+        assert_eq!(one["strokes"].as_array().unwrap().len(), 3);
+        assert_eq!(one["strokes"][2]["c"], "#f74c00");
         let bad = client
             .post(format!("{base}/api/whiteboards"))
             .json(&json!({"name": "../evil", "strokes": []}))

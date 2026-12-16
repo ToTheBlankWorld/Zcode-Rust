@@ -149,6 +149,15 @@ fn default_schema() -> Value {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpPromptDef {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub server: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpCallResult {
     pub content: Vec<Value>,
     #[serde(default)]
@@ -184,6 +193,19 @@ pub trait McpService: Send + Sync {
     async fn stderr_tail(&self) -> Vec<String>;
     async fn shutdown(&self);
     async fn list_tools(&self) -> std::result::Result<Vec<McpToolDef>, McpError>;
+    /// MCP prompts (template messages). Default: unsupported (empty list).
+    async fn list_prompts(&self) -> std::result::Result<Vec<McpPromptDef>, McpError> {
+        Ok(vec![])
+    }
+    async fn get_prompt(
+        &self,
+        _name: &str,
+        _arguments: Value,
+    ) -> std::result::Result<Value, McpError> {
+        Err(McpError::Protocol(
+            "prompts not supported by this server".into(),
+        ))
+    }
     async fn call_tool(
         &self,
         tool: &str,
@@ -421,6 +443,57 @@ impl McpClient {
     pub async fn cached_tools(&self) -> Vec<McpToolDef> {
         self.tools.lock().await.clone()
     }
+    pub async fn list_prompts(&self) -> std::result::Result<Vec<McpPromptDef>, McpError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = json!({});
+            if let Some(c) = &cursor {
+                params["cursor"] = Value::String(c.clone());
+            }
+            let resp = self.request("prompts/list", params).await?;
+            let Some(prompts) = resp.get("prompts").and_then(|p| p.as_array()) else {
+                return Err(McpError::Protocol(
+                    "prompts/list response missing 'prompts' array".into(),
+                ));
+            };
+            for p in prompts {
+                let name = p
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                all.push(McpPromptDef {
+                    name,
+                    description: p
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    server: self.name.clone(),
+                });
+            }
+            cursor = resp
+                .get("nextCursor")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+    pub async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> std::result::Result<Value, McpError> {
+        self.request("prompts/get", json!({"name": name, "arguments": arguments}))
+            .await
+    }
     pub async fn call_tool(
         &self,
         tool: &str,
@@ -613,6 +686,16 @@ impl McpService for McpClient {
     async fn list_tools(&self) -> std::result::Result<Vec<McpToolDef>, McpError> {
         McpClient::list_tools(self).await
     }
+    async fn list_prompts(&self) -> std::result::Result<Vec<McpPromptDef>, McpError> {
+        McpClient::list_prompts(self).await
+    }
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> std::result::Result<Value, McpError> {
+        McpClient::get_prompt(self, name, arguments).await
+    }
     async fn call_tool(
         &self,
         tool: &str,
@@ -686,6 +769,57 @@ impl McpService for HttpMcpClient {
         }
         *self.tools.lock().await = all.clone();
         Ok(all)
+    }
+    async fn list_prompts(&self) -> std::result::Result<Vec<McpPromptDef>, McpError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = json!({});
+            if let Some(c) = &cursor {
+                params["cursor"] = Value::String(c.clone());
+            }
+            let resp = self.request("prompts/list", params).await?;
+            let Some(prompts) = resp.get("prompts").and_then(|p| p.as_array()) else {
+                return Err(McpError::Protocol(
+                    "prompts/list response missing 'prompts' array".into(),
+                ));
+            };
+            for p in prompts {
+                let name = p
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                all.push(McpPromptDef {
+                    name,
+                    description: p
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    server: self.name.clone(),
+                });
+            }
+            cursor = resp
+                .get("nextCursor")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> std::result::Result<Value, McpError> {
+        self.request("prompts/get", json!({"name": name, "arguments": arguments}))
+            .await
     }
     async fn call_tool(
         &self,
@@ -846,6 +980,36 @@ impl McpManager {
         }
         (all, errors)
     }
+    /// Discover prompts across all enabled servers (same lazy-connect and
+    /// TTL-free live listing as tools; per-server failures are diagnostics).
+    pub async fn discover_prompts(&self) -> (Vec<McpPromptDef>, Vec<String>) {
+        let mut all = Vec::new();
+        let mut errors = Vec::new();
+        for cfg in self.configs().await {
+            if !cfg.enabled {
+                continue;
+            }
+            match self.client(&cfg.name).await {
+                Ok(c) => match c.list_prompts().await {
+                    Ok(mut prompts) => all.append(&mut prompts),
+                    Err(e) => errors.push(format!("{}: prompts/list failed: {e}", cfg.name)),
+                },
+                Err(e) => errors.push(format!("{}: connect failed: {e}", cfg.name)),
+            }
+        }
+        (all, errors)
+    }
+
+    pub async fn get_prompt(
+        &self,
+        server: &str,
+        name: &str,
+        arguments: Value,
+    ) -> std::result::Result<Value, McpError> {
+        let client = self.client(server).await?;
+        client.get_prompt(name, arguments).await
+    }
+
     pub async fn call(
         &self,
         server: &str,
@@ -1038,6 +1202,20 @@ mod tests {
         assert!(result.text().contains("echo:hello-mcp"));
         let bad = client.call_tool("missing_tool", json!({})).await.unwrap();
         assert!(bad.is_error);
+        let prompts = client.list_prompts().await.unwrap();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].name, "greet");
+        assert_eq!(prompts[0].server, "fake");
+        assert!(prompts[0].description.contains("Greeting"));
+        let got = client
+            .get_prompt("greet", json!({"who": "Ada"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            got.pointer("/messages/0/content/text")
+                .and_then(|v| v.as_str()),
+            Some("Say hello to Ada")
+        );
         client.shutdown().await;
         let _ = std::fs::remove_file(&script);
     }
@@ -1186,6 +1364,16 @@ for line in sys.stdin:
             send({"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"text","text":str(args.get("a",0)+args.get("b",0))}],"isError":False}})
         else:
             send({"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"text","text":"unknown tool"}],"isError":True}})
+    elif method == "prompts/list":
+        send({"jsonrpc":"2.0","id":mid,"result":{"prompts":[
+            {"name":"greet","description":"Greeting prompt template","arguments":[{"name":"who","description":"Who to greet","required":True}]}]}})
+    elif method == "prompts/get":
+        params = msg.get("params", {}); pname = params.get("name"); pargs = params.get("arguments", {})
+        who = pargs.get("who", "world") if isinstance(pargs, dict) else "world"
+        if pname == "greet":
+            send({"jsonrpc":"2.0","id":mid,"result":{"description":"Greeting prompt template","messages":[{"role":"user","content":{"type":"text","text":"Say hello to " + str(who)}}]}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32602,"message":"unknown prompt"}})
     elif method == "ping":
         send({"jsonrpc":"2.0","id":mid,"result":{}})
 "#;

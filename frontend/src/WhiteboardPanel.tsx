@@ -5,12 +5,26 @@ import { IconBrush, IconTrash } from "./icons";
 
 interface BoardSummary { name: string; strokes: number; points: number }
 type Pt = [number, number];
+interface Stroke { c: string; p: Pt[] }
+const STROKE_COLORS: { value: string; label: string }[] = [
+  { value: "#e8e8e8", label: "White" },
+  { value: "#f74c00", label: "Rust orange" },
+  { value: "#4099ff", label: "Blue" },
+  { value: "#46bf72", label: "Green" },
+  { value: "#ff5c5c", label: "Red" },
+  { value: "#ffd166", label: "Yellow" },
+];
+function normalizeStroke(s: any): Stroke {
+  if (Array.isArray(s)) return { c: "#e8e8e8", p: s as Pt[] };
+  return { c: typeof s?.c === "string" ? s.c : "#e8e8e8", p: Array.isArray(s?.p) ? (s.p as Pt[]) : [] };
+}
 
 export default function WhiteboardPanel() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [name, setName] = useState("sketch-1");
-  const [strokes, setStrokes] = useState<Pt[][]>([]);
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [color, setColor] = useState("#e8e8e8");
   const [msg, setMsg] = useState("");
   const [cursor, setCursor] = useState<Pt>([0.5, 0.5]);
   const [penDown, setPenDown] = useState(false);
@@ -31,16 +45,17 @@ export default function WhiteboardPanel() {
     if (!ctx) return;
     const W = cv.width, H = cv.height;
     ctx.clearRect(0, 0, W, H);
-    ctx.strokeStyle = "#e8e8e8";
     ctx.lineWidth = Math.max(1.5, W / 450);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const s of strokes) {
-      if (!s.length) continue;
+      const pts = normalizeStroke(s).p;
+      if (!pts.length) continue;
+      ctx.strokeStyle = normalizeStroke(s).c;
       ctx.beginPath();
-      ctx.moveTo(s[0][0] * W, s[0][1] * H);
-      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0] * W, s[i][1] * H);
-      if (s.length === 1) ctx.lineTo(s[0][0] * W + 0.1, s[0][1] * H);
+      ctx.moveTo(pts[0][0] * W, pts[0][1] * H);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * W, pts[i][1] * H);
+      if (pts.length === 1) ctx.lineTo(pts[0][0] * W + 0.1, pts[0][1] * H);
       ctx.stroke();
     }
     // keyboard cursor
@@ -65,7 +80,7 @@ export default function WhiteboardPanel() {
     const p = toNorm(e);
     drawingRef.current = true;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    setStrokes((s) => [...s, [p]]);
+    setStrokes((s) => [...s, { c: color, p: [p] }]);
     setCursor(p);
   }
   function onPointerMove(e: React.PointerEvent) {
@@ -75,10 +90,10 @@ export default function WhiteboardPanel() {
     setStrokes((s) => {
       if (!s.length) return s;
       const last = s[s.length - 1];
-      const prev = last[last.length - 1];
+      const prev = last.p[last.p.length - 1];
       if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1]) < 0.002) return s;
       const next = [...s];
-      next[next.length - 1] = [...last, p];
+      next[next.length - 1] = { ...last, p: [...last.p, p] };
       return next;
     });
   }
@@ -94,7 +109,7 @@ export default function WhiteboardPanel() {
     else if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
       if (penDown) { setPenDown(false); }
-      else { setPenDown(true); setStrokes((s) => [...s, [cursor]]); }
+      else { setPenDown(true); setStrokes((s) => [...s, { c: color, p: [cursor] }]); }
       return;
     } else return;
     e.preventDefault();
@@ -104,7 +119,8 @@ export default function WhiteboardPanel() {
       setStrokes((s) => {
         if (!s.length) return s;
         const nextStrokes = [...s];
-        nextStrokes[nextStrokes.length - 1] = [...s[s.length - 1], next];
+        const last = s[s.length - 1];
+        nextStrokes[nextStrokes.length - 1] = { ...last, p: [...last.p, next] };
         return nextStrokes;
       });
     }
@@ -132,7 +148,7 @@ export default function WhiteboardPanel() {
       if (!r.ok) throw new Error(`${r.status}`);
       const doc = await r.json();
       setName(n);
-      setStrokes(Array.isArray(doc.strokes) ? doc.strokes : []);
+      setStrokes(Array.isArray(doc.strokes) ? doc.strokes.map(normalizeStroke) : []);
       setMsg(`opened ${n}`);
     } catch (err: any) { setMsg(String(err?.message ?? err)); }
   }
@@ -154,16 +170,17 @@ export default function WhiteboardPanel() {
     if (!ctx) return;
     ctx.fillStyle = "#2b2b2b";
     ctx.fillRect(0, 0, cv.width, cv.height);
-    ctx.strokeStyle = "#e8e8e8";
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const s of strokes) {
-      if (!s.length) continue;
+      const st = normalizeStroke(s);
+      if (!st.p.length) continue;
+      ctx.strokeStyle = st.c;
       ctx.beginPath();
-      ctx.moveTo(s[0][0] * cv.width, s[0][1] * cv.height);
-      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0] * cv.width, s[i][1] * cv.height);
-      if (s.length === 1) ctx.lineTo(s[0][0] * cv.width + 0.1, s[0][1] * cv.height);
+      ctx.moveTo(st.p[0][0] * cv.width, st.p[0][1] * cv.height);
+      for (let i = 1; i < st.p.length; i++) ctx.lineTo(st.p[i][0] * cv.width, st.p[i][1] * cv.height);
+      if (st.p.length === 1) ctx.lineTo(st.p[0][0] * cv.width + 0.1, st.p[0][1] * cv.height);
       ctx.stroke();
     }
     const a = document.createElement("a");
@@ -189,6 +206,11 @@ export default function WhiteboardPanel() {
         <Button size="sm" variant="outline" onClick={fresh}>New</Button>
         <Button size="sm" variant="outline" onClick={exportPng}>Export PNG</Button>
         <Button size="sm" variant="ghost" aria-label={`Delete whiteboard ${name}`} title="Delete board" onClick={() => void removeBoard(name.trim())}><IconTrash /></Button>
+      </div>
+      <div className="wb-colors" role="group" aria-label="Stroke color">
+        {STROKE_COLORS.map((c) => (
+          <button key={c.value} type="button" className={`wb-swatch ${color === c.value ? "active" : ""}`} style={{ background: c.value }} aria-label={`Stroke color ${c.label}`} aria-pressed={color === c.value} title={c.label} onClick={() => setColor(c.value)} />
+        ))}
       </div>
       <canvas
         ref={canvasRef}

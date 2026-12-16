@@ -871,3 +871,14 @@ button:focus-visible { outline-color: color-mix(in oklab, var(--text) 55%, trans
 
 .file-filter { width: 86px; background: var(--input); border: 1px solid var(--border); border-radius: 7px; color: var(--text); padding: 3px 8px; font: inherit; font-size: 12px; }
 .file-preview-head .danger-once { color: var(--danger-fg); border-color: var(--danger-fg); }
+
+.session-rename-input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--accent); border-radius: 6px; color: var(--text); padding: 3px 8px; font: inherit; font-size: 13px; outline: none; }
+
+.ws-path-input { width: 100%; background: var(--input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 11px; font: inherit; font-size: 13px; margin-top: 10px; }
+.ws-path-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+
+.path-input-row { display: flex; gap: 8px; align-items: center; padding: 2px 2px 8px; }
+.path-input-row input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 6px 10px; font: inherit; font-size: 12.5px; }
+
+.inline-form-row { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+.inline-form-row input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 6px 10px; font: inherit; font-size: 13px; }

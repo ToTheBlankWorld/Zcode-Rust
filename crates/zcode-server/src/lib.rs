@@ -1161,6 +1161,43 @@ async fn get_mcp_prompt(
             .into_response(),
     }
 }
+async fn discover_mcp_resources(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let (resources, errors) = st.mcp.discover_resources().await;
+    Json(json!({"resources": resources, "diagnostics": errors})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct McpResourceReadQuery {
+    pub server: String,
+    pub uri: String,
+}
+
+async fn read_mcp_resource(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<McpResourceReadQuery>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    match st.mcp.read_resource(&q.server, &q.uri).await {
+        Ok(result) => {
+            Json(json!({"server": q.server, "uri": q.uri, "result": result})).into_response()
+        }
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 async fn ping_mcp_server(
     State(st): State<AppState>,
     Path(name): Path<String>,
@@ -3325,6 +3362,97 @@ async fn delete_file_ep(
     }
 }
 
+#[derive(Deserialize)]
+pub struct FileRenameBody {
+    pub from: String,
+    pub to: String,
+}
+
+/// Rename/move a workspace file (Files pane). Both paths must be
+/// workspace-relative without '..' or .git internals; target must not exist.
+async fn rename_file_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<FileRenameBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let clean = |p: &str| p.trim().replace('\\', "/");
+    let from = clean(&body.from);
+    let to = clean(&body.to);
+    let valid = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with('/')
+            && !p.split('/').any(|seg| seg == "..")
+            && !p.starts_with(".git/")
+            && p != ".git"
+    };
+    if !valid(&from) || !valid(&to) || from == to {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid from/to path"})),
+        )
+            .into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let Ok(ws_canon) = std::fs::canonicalize(&ws) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "workspace unavailable"})),
+        )
+            .into_response();
+    };
+    let src = ws.join(&from);
+    let Ok(src_canon) = std::fs::canonicalize(&src) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("file '{from}' not found")})),
+        )
+            .into_response();
+    };
+    if !src_canon.starts_with(&ws_canon) || !src_canon.is_file() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "source escapes the workspace or is not a file"})),
+        )
+            .into_response();
+    }
+    let dest = ws.join(&to);
+    if dest.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!("file '{to}' already exists")})),
+        )
+            .into_response();
+    }
+    let Some(parent) = dest.parent() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid target path"})),
+        )
+            .into_response();
+    };
+    match std::fs::canonicalize(parent) {
+        Ok(parent_canon) if parent_canon.starts_with(&ws_canon) => {}
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "target escapes the workspace"})),
+            )
+                .into_response()
+        }
+    }
+    match std::fs::rename(&src_canon, &dest) {
+        Ok(()) => Json(json!({"renamed": from, "to": to})).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -3366,6 +3494,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/files/raw", get(get_raw_file))
         .route("/api/files/create", post(create_file_ep))
         .route("/api/files/delete", post(delete_file_ep))
+        .route("/api/files/rename", post(rename_file_ep))
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
         .route("/api/extensions/install", post(install_plugin))
         .route("/api/extensions/install-skill", post(install_skill))
@@ -3392,6 +3521,8 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/mcp/discover", get(discover_mcp))
         .route("/api/mcp/prompts", get(discover_mcp_prompts))
         .route("/api/mcp/prompts/get", get(get_mcp_prompt))
+        .route("/api/mcp/resources", get(discover_mcp_resources))
+        .route("/api/mcp/resources/read", get(read_mcp_resource))
         .route("/api/extensions", get(list_extensions))
         .route("/api/extensions/toggle", post(toggle_extension))
         .route(
@@ -4012,6 +4143,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(evil.status().as_u16(), 400);
+        // Rename: create -> rename -> old gone, new present; conflicts/self/missing rejected.
+        let cr2 = client
+            .post(format!("{base}/api/files/create"))
+            .json(&json!({"path": "to-rename.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cr2.status().as_u16(), 200);
+        let ren = client
+            .post(format!("{base}/api/files/rename"))
+            .json(&json!({"from": "to-rename.txt", "to": "renamed.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ren.status().as_u16(), 200);
+        assert!(dir.join("renamed.txt").exists());
+        assert!(!dir.join("to-rename.txt").exists());
+        let ren_self = client
+            .post(format!("{base}/api/files/rename"))
+            .json(&json!({"from": "renamed.txt", "to": "renamed.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ren_self.status().as_u16(), 400);
+        let ren_missing = client
+            .post(format!("{base}/api/files/rename"))
+            .json(&json!({"from": "nope.txt", "to": "x.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ren_missing.status().as_u16(), 404);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

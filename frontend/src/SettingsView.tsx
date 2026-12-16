@@ -876,12 +876,14 @@ function RemotePage(props: Props) {
     props.pushToast("Remote device removed");
     await load();
   }
+  const [showRegister, setShowRegister] = useState(false);
+  const [regName, setRegName] = useState("This PC");
   async function register() {
-    const name = window.prompt("New remote connection name (host running Zcode-Rust)", "This PC");
-    if (!name?.trim()) return;
+    if (!regName.trim()) return;
     try {
-      await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: name.trim(), workspace: props.workspacePath }) });
+      await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: regName.trim(), workspace: props.workspacePath }) });
       props.pushToast("Remote device registered");
+      setShowRegister(false);
       await load();
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
@@ -906,11 +908,11 @@ function RemotePage(props: Props) {
       {hosts.length === 0 ? (
         <div className="settings-empty">
           <p>No remote device connections yet.</p>
-          <Button className="provider-add-btn" onClick={() => void register()}><IconPlus /> New connection</Button>
+          <Button className="provider-add-btn" onClick={() => setShowRegister(true)}><IconPlus /> New connection</Button>
         </div>
       ) : (
         <PageCard>
-          <div className="settings-actions"><Button className="provider-add-btn" size="sm" onClick={() => void register()}><IconPlus /> New connection</Button></div>
+          <div className="settings-actions"><Button className="provider-add-btn" size="sm" onClick={() => setShowRegister(true)}><IconPlus /> New connection</Button></div>
           {hosts.map((h) => (
             <div key={h.id} className="tool-row">
               <span>{h.name} <span className="muted mono">{cleanPath(h.workspace ?? "")}</span> · active {h.last_heartbeat ? relTime(h.last_heartbeat) : "never"}</span>
@@ -921,6 +923,13 @@ function RemotePage(props: Props) {
             </div>
           ))}
         </PageCard>
+      )}
+      {showRegister && (
+        <form className="inline-form-row" onSubmit={(e) => { e.preventDefault(); void register(); }}>
+          <input autoFocus value={regName} onChange={(e) => setRegName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setShowRegister(false); }} placeholder="New remote connection name" aria-label="Remote connection name" />
+          <Button type="submit" size="sm" disabled={!regName.trim()}>Register</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setShowRegister(false)}>Cancel</Button>
+        </form>
       )}
     </>
   );
@@ -1406,10 +1415,11 @@ function CommandsPage(props: Props) {
     } catch { setCustom([]); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  const [showCmdName, setShowCmdName] = useState(false);
+  const [cmdName, setCmdName] = useState("");
   async function createCommand() {
-    const name = window.prompt("New command name (letters, digits, dashes)");
-    if (!name?.trim()) return;
-    const slug = name.trim().toLowerCase();
+    if (!cmdName.trim()) return;
+    const slug = cmdName.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) { props.pushToast("Invalid command name", "error"); return; }
     try {
       const cfg = ((await api.config()).config ?? {}) as Record<string, any>;
@@ -1423,6 +1433,8 @@ function CommandsPage(props: Props) {
         content: `# /${slug}\n\nDescribe what this command should do.\n\n$ARGUMENTS\n`,
       });
       props.pushToast(`Command /${slug} created`);
+      setShowCmdName(false);
+      setCmdName("");
       await load();
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
@@ -1436,14 +1448,21 @@ function CommandsPage(props: Props) {
         <span className="commands-count">Commands <strong>{total}</strong></span>
         <span className="spacer" />
         <label className="settings-search commands-search"><IconSearch /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search commands…" aria-label="Search commands" /></label>
-        <Button className="provider-add-btn" size="sm" onClick={() => void createCommand()}><IconPlus /> New</Button>
+        <Button className="provider-add-btn" size="sm" onClick={() => setShowCmdName(true)}><IconPlus /> New</Button>
       </div>
+      {showCmdName && (
+        <form className="inline-form-row" onSubmit={(e) => { e.preventDefault(); void createCommand(); }}>
+          <input autoFocus value={cmdName} onChange={(e) => setCmdName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setShowCmdName(false); }} placeholder="command-name (letters, digits, dashes)" aria-label="New command name" />
+          <Button type="submit" size="sm" disabled={!cmdName.trim()}>Create command</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setShowCmdName(false)}>Cancel</Button>
+        </form>
+      )}
       <h2 className="settings-section-title">Installed <span className="muted">{customFiltered.length}</span></h2>
       {customFiltered.length === 0 ? (
         <div className="commands-empty">
           <strong>No commands installed</strong>
           <p className="muted">Create a command or import one from an external agent.</p>
-          <Button className="provider-add-btn" size="sm" onClick={() => void createCommand()}><IconPlus /> New</Button>
+          <Button className="provider-add-btn" size="sm" onClick={() => setShowCmdName(true)}><IconPlus /> New</Button>
         </div>
       ) : (
         <PageCard>
@@ -1918,12 +1937,14 @@ function SyncPage(props: Props) {
       props.onAfterDataChange?.();
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
+  const [showConnect, setShowConnect] = useState(false);
+  const [connectName, setConnectName] = useState("This PC");
   async function connectDevice() {
-    const name = window.prompt("Remote device name (host running Zcode-Rust)", "This PC");
-    if (!name?.trim()) return;
+    if (!connectName.trim()) return;
     try {
-      await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: name.trim(), workspace: props.workspacePath }) });
+      await req("/api/remote/hosts", { method: "POST", body: JSON.stringify({ name: connectName.trim(), workspace: props.workspacePath }) });
       props.pushToast("Remote device connected");
+      setShowConnect(false);
       await loadHosts();
     } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
   }
@@ -1938,7 +1959,15 @@ function SyncPage(props: Props) {
           <IconDevice className="empty-box-icon" />
           <strong>No connected devices</strong>
           <p className="muted">Connect an SSH, WSL, or Docker device to push this device's configuration to its ~/.zcode directory.</p>
-          <Button size="sm" className="provider-add-btn" onClick={() => void connectDevice()}>Connect remote device</Button>
+          {showConnect ? (
+            <form className="inline-form-row" onSubmit={(e) => { e.preventDefault(); void connectDevice(); }}>
+              <input autoFocus value={connectName} onChange={(e) => setConnectName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setShowConnect(false); }} placeholder="Remote device name (host running Zcode-Rust)" aria-label="Remote device name" />
+              <Button type="submit" size="sm" disabled={!connectName.trim()}>Connect</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setShowConnect(false)}>Cancel</Button>
+            </form>
+          ) : (
+            <Button size="sm" className="provider-add-btn" onClick={() => setShowConnect(true)}>Connect remote device</Button>
+          )}
         </div>
       ) : (
         <PageCard>

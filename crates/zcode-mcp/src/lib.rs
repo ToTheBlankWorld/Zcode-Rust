@@ -161,6 +161,19 @@ pub struct McpPromptDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResourceDef {
+    pub uri: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub mime_type: String,
+    #[serde(default)]
+    pub server: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpCallResult {
     pub content: Vec<Value>,
     #[serde(default)]
@@ -207,6 +220,15 @@ pub trait McpService: Send + Sync {
     ) -> std::result::Result<Value, McpError> {
         Err(McpError::Protocol(
             "prompts not supported by this server".into(),
+        ))
+    }
+    /// MCP resources. Default: unsupported (empty list).
+    async fn list_resources(&self) -> std::result::Result<Vec<McpResourceDef>, McpError> {
+        Ok(vec![])
+    }
+    async fn read_resource(&self, _uri: &str) -> std::result::Result<Value, McpError> {
+        Err(McpError::Protocol(
+            "resources not supported by this server".into(),
         ))
     }
     async fn call_tool(
@@ -502,6 +524,58 @@ impl McpClient {
         self.request("prompts/get", json!({"name": name, "arguments": arguments}))
             .await
     }
+    pub async fn list_resources(&self) -> std::result::Result<Vec<McpResourceDef>, McpError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = json!({});
+            if let Some(c) = &cursor {
+                params["cursor"] = Value::String(c.clone());
+            }
+            let resp = self.request("resources/list", params).await?;
+            let Some(resources) = resp.get("resources").and_then(|r| r.as_array()) else {
+                return Err(McpError::Protocol(
+                    "resources/list response missing 'resources' array".into(),
+                ));
+            };
+            for r in resources {
+                let uri = r.get("uri").and_then(|x| x.as_str()).unwrap_or("");
+                if uri.is_empty() {
+                    continue;
+                }
+                all.push(McpResourceDef {
+                    uri: uri.to_string(),
+                    name: r
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    description: r
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    mime_type: r
+                        .get("mimeType")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    server: self.name.clone(),
+                });
+            }
+            cursor = resp
+                .get("nextCursor")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+    pub async fn read_resource(&self, uri: &str) -> std::result::Result<Value, McpError> {
+        self.request("resources/read", json!({"uri": uri})).await
+    }
     pub async fn call_tool(
         &self,
         tool: &str,
@@ -704,6 +778,12 @@ impl McpService for McpClient {
     ) -> std::result::Result<Value, McpError> {
         McpClient::get_prompt(self, name, arguments).await
     }
+    async fn list_resources(&self) -> std::result::Result<Vec<McpResourceDef>, McpError> {
+        McpClient::list_resources(self).await
+    }
+    async fn read_resource(&self, uri: &str) -> std::result::Result<Value, McpError> {
+        McpClient::read_resource(self, uri).await
+    }
     async fn call_tool(
         &self,
         tool: &str,
@@ -833,6 +913,58 @@ impl McpService for HttpMcpClient {
     ) -> std::result::Result<Value, McpError> {
         self.request("prompts/get", json!({"name": name, "arguments": arguments}))
             .await
+    }
+    async fn list_resources(&self) -> std::result::Result<Vec<McpResourceDef>, McpError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = json!({});
+            if let Some(c) = &cursor {
+                params["cursor"] = Value::String(c.clone());
+            }
+            let resp = self.request("resources/list", params).await?;
+            let Some(resources) = resp.get("resources").and_then(|r| r.as_array()) else {
+                return Err(McpError::Protocol(
+                    "resources/list response missing 'resources' array".into(),
+                ));
+            };
+            for r in resources {
+                let uri = r.get("uri").and_then(|x| x.as_str()).unwrap_or("");
+                if uri.is_empty() {
+                    continue;
+                }
+                all.push(McpResourceDef {
+                    uri: uri.to_string(),
+                    name: r
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    description: r
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    mime_type: r
+                        .get("mimeType")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    server: self.name.clone(),
+                });
+            }
+            cursor = resp
+                .get("nextCursor")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+    async fn read_resource(&self, uri: &str) -> std::result::Result<Value, McpError> {
+        self.request("resources/read", json!({"uri": uri})).await
     }
     async fn call_tool(
         &self,
@@ -1021,6 +1153,34 @@ impl McpManager {
     ) -> std::result::Result<Value, McpError> {
         let client = self.client(server).await?;
         client.get_prompt(name, arguments).await
+    }
+
+    /// Discover resources across all enabled servers.
+    pub async fn discover_resources(&self) -> (Vec<McpResourceDef>, Vec<String>) {
+        let mut all = Vec::new();
+        let mut errors = Vec::new();
+        for cfg in self.configs().await {
+            if !cfg.enabled {
+                continue;
+            }
+            match self.client(&cfg.name).await {
+                Ok(c) => match c.list_resources().await {
+                    Ok(mut resources) => all.append(&mut resources),
+                    Err(e) => errors.push(format!("{}: resources/list failed: {e}", cfg.name)),
+                },
+                Err(e) => errors.push(format!("{}: connect failed: {e}", cfg.name)),
+            }
+        }
+        (all, errors)
+    }
+
+    pub async fn read_resource(
+        &self,
+        server: &str,
+        uri: &str,
+    ) -> std::result::Result<Value, McpError> {
+        let client = self.client(server).await?;
+        client.read_resource(uri).await
     }
 
     pub async fn call(
@@ -1232,6 +1392,15 @@ mod tests {
                 .and_then(|v| v.as_str()),
             Some("Say hello to Ada")
         );
+        let resources = client.list_resources().await.unwrap();
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].uri, "fake://notes/greeting");
+        assert_eq!(resources[0].mime_type, "text/plain");
+        let read = client.read_resource("fake://notes/greeting").await.unwrap();
+        assert_eq!(
+            read.pointer("/contents/0/text").and_then(|v| v.as_str()),
+            Some("Hello from resource")
+        );
         client.shutdown().await;
         let _ = std::fs::remove_file(&script);
     }
@@ -1390,6 +1559,15 @@ for line in sys.stdin:
             send({"jsonrpc":"2.0","id":mid,"result":{"description":"Greeting prompt template","messages":[{"role":"user","content":{"type":"text","text":"Say hello to " + str(who)}}]}})
         else:
             send({"jsonrpc":"2.0","id":mid,"error":{"code":-32602,"message":"unknown prompt"}})
+    elif method == "resources/list":
+        send({"jsonrpc":"2.0","id":mid,"result":{"resources":[
+            {"uri":"fake://notes/greeting","name":"Greeting note","description":"A greeting stored as a resource","mimeType":"text/plain"}]}})
+    elif method == "resources/read":
+        params = msg.get("params", {}); uri = params.get("uri")
+        if uri == "fake://notes/greeting":
+            send({"jsonrpc":"2.0","id":mid,"result":{"contents":[{"uri":uri,"mimeType":"text/plain","text":"Hello from resource"}]}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32602,"message":"unknown resource"}})
     elif method == "ping":
         send({"jsonrpc":"2.0","id":mid,"result":{}})
 "#;

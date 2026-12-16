@@ -303,9 +303,12 @@ export default function App() {
   const [slashPlugins, setSlashPlugins] = useState<{ name: string; desc: string; tools: string[]; hooks: string[]; caps: string[] }[]>([]);
   const [mentionBoards, setMentionBoards] = useState<{ name: string; strokes: number; points: number }[]>([]);
   const [slashMcpPrompts, setSlashMcpPrompts] = useState<{ name: string; desc: string; server: string; args: { name: string; required: boolean }[] }[]>([]);
+  const [slashMcpResources, setSlashMcpResources] = useState<{ uri: string; name: string; desc: string; server: string }[]>([]);
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [showPathInput, setShowPathInput] = useState(false);
+  const [pathDraft, setPathDraft] = useState("");
   const [attachedTexts, setAttachedTexts] = useState<{ name: string; content: string }[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
@@ -644,6 +647,10 @@ export default function App() {
           const mp = await (await fetch(`${API_BASE}/api/mcp/prompts`)).json();
           if (Array.isArray(mp.prompts)) setSlashMcpPrompts(mp.prompts.map((p: any) => ({ name: String(p.name), desc: String(p.description || `MCP prompt from ${p.server}`), server: String(p.server), args: (Array.isArray(p.arguments) ? p.arguments : []).map((a: any) => ({ name: String(a?.name ?? ""), required: a?.required === true })).filter((a: any) => a.name) })));
         } catch { /* ignore */ }
+        try {
+          const mr = await (await fetch(`${API_BASE}/api/mcp/resources`)).json();
+          if (Array.isArray(mr.resources)) setSlashMcpResources(mr.resources.map((r: any) => ({ uri: String(r.uri), name: String(r.name || r.uri), desc: String(r.description || `MCP resource from ${r.server}`), server: String(r.server) })));
+        } catch { /* ignore */ }
         await refreshSessions();
         const list = (await api.sessions()).sessions;
         if (list[0]) await loadSession(list[0].id);
@@ -693,11 +700,19 @@ export default function App() {
     if (id === activeId) { setActiveId(""); setMessages([]); }
     await refreshSessions();
   }
-  async function renameSession(id: string, ev: React.MouseEvent) {
-    ev.stopPropagation();
-    const cur = sessions.find((s) => s.id === id)?.title ?? "";
-    const title = window.prompt("Rename conversation", cur);
-    if (title && title.trim()) { await api.renameSession(id, title.trim()).catch(() => {}); await refreshSessions(); pushToast("Conversation renamed"); }
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  function startRename(id: string) {
+    setRenamingId(id);
+    setRenameDraft(sessions.find((s) => s.id === id)?.title ?? "");
+  }
+  async function commitRename() {
+    const id = renamingId;
+    setRenamingId(null);
+    if (!id || !renameDraft.trim()) return;
+    await api.renameSession(id, renameDraft.trim()).catch(() => {});
+    await refreshSessions();
+    pushToast("Conversation renamed");
   }
 
   const [promptPick, setPromptPick] = useState<{ server: string; name: string; args: { name: string; required: boolean }[]; values: Record<string, string> } | null>(null);
@@ -853,6 +868,19 @@ export default function App() {
           if (lines.length) sentText += `\n\n--- MCP prompt ${m[2]} (from ${m[1]}) ---\n${lines.join("\n").slice(0, 8000)}`;
         } catch { /* unknown prompt: ignore */ }
       }
+      for (const m of text.matchAll(/@mcp-resource:([A-Za-z0-9._-]+):([^\s]+)/g)) {
+        try {
+          const uri = decodeURIComponent(m[2]);
+          const r = await (await fetch(`${API_BASE}/api/mcp/resources/read?server=${encodeURIComponent(m[1])}&uri=${encodeURIComponent(uri)}`)).json();
+          const contents: any[] = Array.isArray(r.result?.contents) ? r.result.contents : [];
+          const lines = contents.map((c: any) => {
+            if (typeof c?.text === "string") return c.text;
+            if (c?.blob) return `[binary resource: ${c.mimeType ?? "application/octet-stream"}, ${String(c.blob).length} base64 chars]`;
+            return JSON.stringify(c);
+          }).filter(Boolean);
+          if (lines.length) sentText += `\n\n--- MCP resource ${uri} (from ${m[1]}) ---\n${lines.join("\n").slice(0, 8000)}`;
+        } catch { /* unknown resource: ignore */ }
+      }
       for (const m of text.matchAll(/@whiteboard:([A-Za-z0-9._-]+)/g)) {
         try {
           const r = await fetch(`${API_BASE}/api/whiteboards/${encodeURIComponent(m[1])}`);
@@ -912,7 +940,7 @@ export default function App() {
           if (lines.length) sentText += `\n\n--- Context from session "${session.title}" ---\n${lines.join("\n").slice(0, 8000)}`;
         } catch { /* unknown session: ignore */ }
       }
-      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|plugin|whiteboard|mcp-prompt|session):/.test(p)))];
+      const paths = [...new Set([...text.matchAll(/@([^\s@]+)/g)].map((m) => m[1]).filter((p) => (p.includes("/") || p.includes(".")) && !/^(skill|agent|plugin|whiteboard|mcp-prompt|mcp-resource|session):/.test(p)))];
       for (const p of paths) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(p)) {
           sentText += `\n\n[Attached image: @${p}]`;
@@ -998,12 +1026,17 @@ export default function App() {
     setStatus(`permission mode: ${v} (applies to new runs)`);
     pushToast(`Permission mode: ${v}`);
   }
+  const [wsDialogOpen, setWsDialogOpen] = useState(false);
+  const [wsDraft, setWsDraft] = useState("");
   async function changeWorkspace(v: string) {
     if (v === "__custom__") {
-      const path = window.prompt("Workspace path", workspacePath);
-      if (!path) return;
-      v = path;
+      setWsDraft(workspacePath);
+      setWsDialogOpen(true);
+      return;
     }
+    await applyWorkspace(v);
+  }
+  async function applyWorkspace(v: string) {
     const norm = normWs(v);
     if (norm && !knownWorkspaces.some((x) => x.toLowerCase() === norm.toLowerCase())) {
       const next = [...knownWorkspaces.map(normWs), norm];
@@ -1252,12 +1285,30 @@ export default function App() {
               </div>
               {!collapsedProjects.has(ws) && list.map((s) => (
                 <div key={s.id} className={`session-row ${s.id === activeId ? "active" : ""}`} onClick={() => void loadSession(s.id)}>
-                  <span className="session-title">{s.title}</span>
-                  <span className="session-time">{relTime(s.updated_at)}</span>
-                  <span className="session-actions">
-                    <button title="Rename" onClick={(e) => void renameSession(s.id, e)}><IconPencil /></button>
-                    <button title="Delete" onClick={(e) => void deleteSession(s.id, e)}><IconTrash /></button>
-                  </span>
+                  {renamingId === s.id ? (
+                    <input
+                      autoFocus
+                      className="session-rename-input"
+                      value={renameDraft}
+                      aria-label="Rename conversation"
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") { e.preventDefault(); void commitRename(); }
+                        if (e.key === "Escape") { e.preventDefault(); setRenamingId(null); }
+                      }}
+                      onBlur={() => void commitRename()}
+                    />
+                  ) : (
+                    <>
+                      <span className="session-title">{s.title}</span>
+                      <span className="session-time">{relTime(s.updated_at)}</span>
+                      <span className="session-actions">
+                        <button title="Rename" onClick={(e) => { e.stopPropagation(); startRename(s.id); }}><IconPencil /></button>
+                        <button title="Delete" onClick={(e) => void deleteSession(s.id, e)}><IconTrash /></button>
+                      </span>
+                    </>
+                  )}
                 </div>
               ))}
               {!collapsedProjects.has(ws) && list.length === 0 && <p className="project-empty">No tasks yet.</p>}
@@ -1295,7 +1346,7 @@ export default function App() {
                 <DropdownMenuTrigger asChild><button className="icon-btn" aria-label="Conversation actions"><IconMore /></button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   <DropdownMenuItem onSelect={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}>Command palette<span className="menu-hint">Ctrl+K</span></DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { const s = sessions.find((x) => x.id === activeId); if (s) void renameSession(s.id, { stopPropagation: () => {} } as React.MouseEvent); }}>Rename conversation</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { if (activeId) startRename(activeId); }}>Rename conversation</DropdownMenuItem>
                   <DropdownMenuItem onSelect={exportSession}>Export as Markdown</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => { if (activeId) void deleteSession(activeId, { stopPropagation: () => {} } as React.MouseEvent); }}>Delete conversation</DropdownMenuItem>
                 </DropdownMenuContent>
@@ -1478,6 +1529,7 @@ export default function App() {
                   ...SLASH_COMMANDS.map(([c, d]) => ({ name: c.slice(1), desc: d, section: "Commands" })),
                   ...customCommands.map((c) => ({ name: c, desc: "Custom command", section: "Commands" })),
                   ...slashMcpPrompts.map((p) => ({ name: p.name, desc: p.desc, section: "Commands", prompt: { server: p.server, name: p.name, args: p.args } })),
+                  ...slashMcpResources.map((r) => ({ name: r.name, desc: r.desc, section: "Commands", insert: `@mcp-resource:${r.server}:${encodeURIComponent(r.uri)}` })),
                 ].filter(byQuery);
                 const skills: SlashItem[] = slashSkills.map((s) => ({ name: s.name, desc: s.desc, section: "Skills" })).filter(byQuery);
                 const agents: SlashItem[] = SLASH_AGENTS.filter(byQuery);
@@ -1660,6 +1712,23 @@ export default function App() {
               }
               e.target.value = "";
             }} />
+            {showPathInput && (
+              <div className="path-input-row">
+                <input autoFocus value={pathDraft} onChange={(e) => setPathDraft(e.target.value)} placeholder="screenshots/image.png" aria-label="Image path to attach"
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") { setShowPathInput(false); setPathDraft(""); }
+                    if (e.key === "Enter" && pathDraft.trim()) {
+                      e.preventDefault();
+                      const p = pathDraft.trim();
+                      setInput((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${p} `);
+                      setPathDraft(""); setShowPathInput(false);
+                      inputRef.current?.focus();
+                    }
+                  }} />
+                <Button type="button" size="sm" disabled={!pathDraft.trim()} onClick={() => { const p = pathDraft.trim(); setInput((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${p} `); setPathDraft(""); setShowPathInput(false); inputRef.current?.focus(); }}>Attach</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => { setShowPathInput(false); setPathDraft(""); }}>Cancel</Button>
+              </div>
+            )}
             {(pendingImages.length > 0 || attachedTexts.length > 0) && (
               <div className="pending-images" aria-label="Attached images">
                 {pendingImages.map((src, i) => (
@@ -1685,7 +1754,7 @@ export default function App() {
                   <DropdownMenuItem onSelect={() => openPane("files")}>Add files…</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => imageInputRef.current?.click()}>Add image…</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => textInputRef.current?.click()}>Add file as context…</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { const p = window.prompt("Workspace-relative image path to attach (png/jpg/gif/webp)", "screenshots/"); if (p?.trim()) { setInput((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${p.trim()} `); inputRef.current?.focus(); } }}>Add image by path…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setShowPathInput(true)}>Add image by path…</DropdownMenuItem>
                   {cuEnabled && <DropdownMenuItem onSelect={() => void attachScreenshot()}>Take screenshot</DropdownMenuItem>}
                   <DropdownMenuItem onSelect={() => openPane("terminal")}>Open terminal</DropdownMenuItem>
                 </DropdownMenuContent>
@@ -1872,6 +1941,27 @@ export default function App() {
       )}
     </div>
     <OnboardingTour open={tourOpen} onClose={() => { setTourOpen(false); localStorage.setItem("zcode-onboarded", "1"); void api.saveSettings({ onboarding_done: true }).catch(() => {}); }} />
+    <Dialog open={wsDialogOpen} onOpenChange={setWsDialogOpen}>
+      <DialogContent>
+        <DialogTitle>Open workspace</DialogTitle>
+        <input
+          autoFocus
+          className="ws-path-input"
+          value={wsDraft}
+          onChange={(e) => setWsDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && wsDraft.trim()) { setWsDialogOpen(false); void applyWorkspace(wsDraft.trim()); }
+          }}
+          placeholder="C:\\path\\to\\workspace"
+          aria-label="Workspace path"
+        />
+        <div className="ws-path-actions">
+          <Button type="button" variant="ghost" size="sm" onClick={() => setWsDialogOpen(false)}>Cancel</Button>
+          <span className="spacer" />
+          <Button type="button" size="sm" disabled={!wsDraft.trim()} onClick={() => { setWsDialogOpen(false); void applyWorkspace(wsDraft.trim()); }}>Open workspace</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
     <div className="sr-only" aria-live="polite">{announce}</div>
     <Toaster toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>

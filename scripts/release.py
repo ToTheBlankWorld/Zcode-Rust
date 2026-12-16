@@ -152,6 +152,7 @@ def main() -> int:
     ap.add_argument("--smoke", action="store_true", help="after publishing, run the install/uninstall/reinstall smoke cycle")
     ap.add_argument("--smoke-installer", default=None, help="standalone: smoke-test this installer file and exit")
     ap.add_argument("--notes-file", default=None, help="use this file as the release notes instead of generating them from --bullet")
+    ap.add_argument("--authenticode", action="store_true", help="Authenticode-sign installer+portable (env WINDOWS_CERTIFICATE_B64 + WINDOWS_CERTIFICATE_PASSWORD) and regenerate the updater signature over the signed installer; see docs/AUTHENTICODE.md")
     args = ap.parse_args()
 
     if args.smoke_installer:
@@ -181,6 +182,9 @@ def main() -> int:
     docs = {name: (REPO / name).read_text(encoding="utf-8") for name in DOC_FILES}
     old_size, old_hash = detect_old_installer(docs)
     print(f"current docs installer: {old_size} bytes, {old_hash[:12]}…")
+
+    if args.authenticode and not (os.environ.get("WINDOWS_CERTIFICATE_B64") and os.environ.get("WINDOWS_CERTIFICATE_PASSWORD") is not None):
+        sys.exit("--authenticode requires WINDOWS_CERTIFICATE_B64 and WINDOWS_CERTIFICATE_PASSWORD env vars (see docs/AUTHENTICODE.md)")
 
     if args.dry_run:
         print("dry-run: would bump tauri.conf, build signed NSIS, patch docs,")
@@ -221,6 +225,43 @@ def main() -> int:
     for p in (inst, sig, port):
         if not p.exists():
             sys.exit(f"expected artifact missing: {p} (build failed or --skip-build with stale bundle)")
+
+    if args.authenticode:
+        cert_b64 = os.environ.get("WINDOWS_CERTIFICATE_B64")
+        cert_pw = os.environ.get("WINDOWS_CERTIFICATE_PASSWORD")
+        if not cert_b64 or cert_pw is None:
+            sys.exit("--authenticode requires WINDOWS_CERTIFICATE_B64 and WINDOWS_CERTIFICATE_PASSWORD env vars (see docs/AUTHENTICODE.md)")
+        candidates = sorted(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\bin").glob(r"*\x64\signtool.exe"))
+        if not candidates:
+            sys.exit("signtool.exe not found under Windows Kits — install the Windows SDK")
+        signtool = candidates[-1]
+        import base64 as _b64
+        pfx = pathlib.Path(tempfile.gettempdir()) / f"zcode-codesign-{new_ver}.pfx"
+        pfx.write_bytes(_b64.b64decode(cert_b64))
+        try:
+            for target in (inst, port):
+                run([str(signtool), "sign", "/fd", "SHA256", "/f", str(pfx), "/p", cert_pw,
+                     "/tr", "http://timestamp.digicert.com", "/td", "SHA256", str(target)])
+                run([str(signtool), "verify", "/pa", str(target)])
+            # Authenticode changed the installer bytes, so the updater
+            # signature from the Tauri build no longer matches: regenerate
+            # it over the signed installer with the production key.
+            env2 = dict(os.environ, TAURI_SIGNING_PRIVATE_KEY_PATH=str(key))
+            before = sig.read_text(encoding="utf-8").strip() if sig.exists() else ""
+            if sys.platform == "win32":
+                r = subprocess.run(["cmd", "/c", f'npx --yes @tauri-apps/cli@^2 signer sign "{inst}"'],
+                                   cwd=TAURI_DIR, env=env2, capture_output=True, text=True)
+            else:
+                r = subprocess.run(["npx", "--yes", "@tauri-apps/cli@^2", "signer", "sign", str(inst)],
+                                   cwd=TAURI_DIR, env=env2, capture_output=True, text=True)
+            after = sig.read_text(encoding="utf-8").strip() if sig.exists() else ""
+            cand = after if (after and after != before) else (r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "")
+            if not cand.startswith("dW50cnVzdGVk"):
+                sys.exit("signer sign did not produce a usable updater signature over the signed installer — aborting before publish")
+            sig.write_text(cand + "\n", encoding="utf-8")
+            print("authenticode: signed + verified installer/portable, updater signature regenerated")
+        finally:
+            pfx.unlink(missing_ok=True)
 
     hi, si = sha256(inst), inst.stat().st_size
     hp, sp = sha256(port), port.stat().st_size

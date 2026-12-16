@@ -1108,17 +1108,30 @@ export default function App() {
     return () => { live = false; window.clearTimeout(timer); };
   }, [booted, providerKind, baseUrl]);
 
-  function exportSession() {
-    const title = sessions.find((s) => s.id === activeId)?.title ?? "conversation";
-    const md = [`# ${title}`, "", ...messages.map((m) => `## ${m.role}${m.toolName ? ` · ${m.toolName}` : ""}\n\n${m.content}`)].join("\n");
-    const blob = new Blob([md], { type: "text/markdown" });
+  function downloadBlob(content: BlobPart, type: string, filename: string) {
+    const blob = new Blob([content], { type });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "zcode-conversation.md";
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function exportSession() {
+    const title = sessions.find((s) => s.id === activeId)?.title ?? "conversation";
+    const md = [`# ${title}`, "", ...messages.map((m) => `## ${m.role}${m.toolName ? ` · ${m.toolName}` : ""}\n\n${m.content}`)].join("\n");
+    downloadBlob(md, "text/markdown", "zcode-conversation.md");
     pushToast("Conversation exported as Markdown");
+  }
+
+  async function exportSessionJson() {
+    if (!activeId) return;
+    try {
+      const { session } = await api.getSession(activeId);
+      downloadBlob(JSON.stringify(session, null, 2), "application/json", "zcode-conversation.json");
+      pushToast("Conversation exported as JSON");
+    } catch (e: any) { pushToast(`Export failed: ${e?.message ?? e}`, "error"); }
   }
 
   const grouped = useMemo(() => {
@@ -1351,6 +1364,7 @@ export default function App() {
                   <DropdownMenuItem onSelect={() => { setPaletteOpen(true); setPaletteQuery(""); setPaletteIdx(0); }}>Command palette<span className="menu-hint">Ctrl+K</span></DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => { if (activeId) startRename(activeId); }}>Rename conversation</DropdownMenuItem>
                   <DropdownMenuItem onSelect={exportSession}>Export as Markdown</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void exportSessionJson()}>Export as JSON</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => { if (activeId) void deleteSession(activeId, { stopPropagation: () => {} } as React.MouseEvent); }}>Delete conversation</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

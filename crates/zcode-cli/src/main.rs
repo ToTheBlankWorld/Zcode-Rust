@@ -69,8 +69,11 @@ enum Cmd {
         #[arg(long)]
         frontend: Option<PathBuf>,
     },
-    /// List persisted sessions
-    Sessions,
+    /// List persisted sessions, or export one as JSON
+    Sessions {
+        #[command(subcommand)]
+        action: Option<SessionsAction>,
+    },
     /// List available tools
     Tools,
     /// Show environment/config diagnostics
@@ -91,6 +94,17 @@ enum McpAction {
     /// Report per-server connectivity plus tool/prompt/resource counts.
     /// Never prints env values, args, or headers (they may hold secrets).
     Doctor,
+}
+
+#[derive(Subcommand, Debug)]
+enum SessionsAction {
+    /// Export one session (id from the `sessions` list) as JSON to stdout,
+    /// or to a file with --out.
+    Export {
+        id: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 /// Overlay the desktop's active provider profile (stored in the SQLite
@@ -603,16 +617,55 @@ async fn main() -> anyhow::Result<()> {
         }) => {
             zcode_server::serve(cfg, host.clone(), *port, frontend.clone()).await?;
         }
-        Some(Cmd::Sessions) => {
+        Some(Cmd::Sessions { action }) => {
             let store = Store::open(&cfg.db_path())?;
-            for s in store.list_sessions(100)? {
-                println!(
-                    "{}  {}  {} messages  {}",
-                    s.id,
-                    s.title,
-                    s.messages.len(),
-                    s.model
-                );
+            match action {
+                Some(SessionsAction::Export { id, out }) => {
+                    let session = store
+                        .load_session(id)?
+                        .ok_or_else(|| anyhow::anyhow!("no session with id {id}"))?;
+                    let text = serde_json::to_string_pretty(&session)?;
+                    match out {
+                        Some(path) => {
+                            std::fs::write(path, &text)?;
+                            println!(
+                                "exported session {id} ({} messages) -> {}",
+                                session.messages.len(),
+                                path.display()
+                            );
+                        }
+                        None => println!("{text}"),
+                    }
+                }
+                None => {
+                    let sessions = store.list_sessions(100)?;
+                    if cli.json {
+                        let rows: Vec<_> = sessions
+                            .iter()
+                            .map(|s| {
+                                serde_json::json!({
+                                    "id": s.id,
+                                    "title": s.title,
+                                    "model": s.model,
+                                    "workspace": s.workspace,
+                                    "messages": s.messages.len(),
+                                    "updated_at": s.updated_at,
+                                })
+                            })
+                            .collect();
+                        println!("{}", serde_json::json!({"sessions": rows}));
+                    } else {
+                        for s in &sessions {
+                            println!(
+                                "{}  {}  {} messages  {}",
+                                s.id,
+                                s.title,
+                                s.messages.len(),
+                                s.model
+                            );
+                        }
+                    }
+                }
             }
         }
         Some(Cmd::Tools) => {
@@ -786,5 +839,31 @@ mod approval_parse_tests {
         assert_eq!(parse_decision_input("n"), ApprovalDecision::Deny);
         assert_eq!(parse_decision_input(""), ApprovalDecision::Deny);
         assert_eq!(parse_decision_input("garbage"), ApprovalDecision::Deny);
+    }
+    #[test]
+    fn sessions_subcommand_parses() {
+        use clap::Parser;
+        let plain = super::Cli::parse_from(["zcode-rust", "sessions"]);
+        assert!(matches!(
+            plain.command,
+            Some(super::Cmd::Sessions { action: None })
+        ));
+        let export = super::Cli::parse_from([
+            "zcode-rust",
+            "sessions",
+            "export",
+            "abc-123",
+            "--out",
+            "x.json",
+        ]);
+        match export.command {
+            Some(super::Cmd::Sessions {
+                action: Some(super::SessionsAction::Export { id, out }),
+            }) => {
+                assert_eq!(id, "abc-123");
+                assert_eq!(out, Some(std::path::PathBuf::from("x.json")));
+            }
+            other => panic!("unexpected parse: {other:?}"),
+        }
     }
 }

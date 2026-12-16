@@ -23,7 +23,7 @@
 
 <p align="center">
   🤖 Agent runtime &nbsp;·&nbsp; 🔌 OpenRouter live-verified &nbsp;·&nbsp; 🛠️ Real tool calling<br/>
-  🖥️ Tauri desktop &nbsp;·&nbsp; 🔐 OS-keyring credentials &nbsp;·&nbsp; ✅ 80 tests passing
+  🖥️ Tauri desktop &nbsp;·&nbsp; 🔐 OS-keyring credentials &nbsp;·&nbsp; ✅ 81 tests passing
 </p>
 
 ---
@@ -103,7 +103,7 @@ More captures: [desktop-main](screenshots/desktop-main.png) ·
 | 🦀 Backend | Rust · Tokio · Axum · Tower · rusqlite (SQLite) · reqwest/rustls · portable-pty · notify · keyring |
 | 🖥️ Desktop | Tauri 2 (embedded Rust backend, NSIS installer) |
 | 🎨 Frontend | React 18 · Vite · TypeScript · Tailwind CSS (shadcn-style) · Radix UI · Lucide · xterm.js |
-| 🧪 Quality | cargo fmt/clippy `-D warnings` · 80 tests · cargo audit · npm audit · GitHub Actions |
+| 🧪 Quality | cargo fmt/clippy `-D warnings` · 81 tests · cargo audit · npm audit · GitHub Actions |
 
 ## 📥 Installation (Windows)
 
@@ -126,7 +126,7 @@ verify anytime with `zcode-rust provider doctor` 🩺
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features            # 80 tests
+cargo test --workspace --all-features            # 81 tests
 npm --prefix frontend install
 npm --prefix frontend run build
 cargo run -p zcode-cli -- serve --port 3030 --frontend frontend/dist

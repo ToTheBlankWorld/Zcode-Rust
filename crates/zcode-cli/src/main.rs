@@ -34,6 +34,9 @@ struct Cli {
     /// One-shot prompt (non-interactive)
     #[arg(long)]
     prompt: Option<String>,
+    /// Machine-readable JSON output (doctor / provider doctor)
+    #[arg(long)]
+    json: bool,
 }
 #[derive(Subcommand, Debug)]
 enum Cmd {
@@ -122,25 +125,11 @@ fn effective_cfg_with_profile(cfg: &AppConfig) -> (AppConfig, Option<String>) {
     )
 }
 
-async fn provider_doctor(cfg: &AppConfig) {
+async fn provider_doctor(cfg: &AppConfig, json_out: bool) {
     use zcode_provider::credentials::{provider_user, CredentialStore, KeyringCredentialStore};
     let (cfg_owned, profile_name) = effective_cfg_with_profile(cfg);
     let cfg = &cfg_owned;
-    println!("provider doctor");
-    println!(
-        "  active provider : {:?} (model {}, base_url {}){}",
-        cfg.provider,
-        cfg.model,
-        if cfg.base_url.is_empty() {
-            cfg.provider.default_base_url()
-        } else {
-            &cfg.base_url
-        },
-        match &profile_name {
-            Some(n) => format!(" [via active desktop profile \"{n}\"]"),
-            None => String::new(),
-        }
-    );
+    let mut kind_facts: Vec<(String, String, bool, bool)> = Vec::new();
     for kind in [
         ProviderKind::OpenAi,
         ProviderKind::Anthropic,
@@ -163,52 +152,123 @@ async fn provider_doctor(cfg: &AppConfig) {
                     .is_some()
             })
             .unwrap_or(false);
-        println!(
-            "  {kind:?}: env[{env_name}]={} os-keyring={}",
-            if env_present { "present" } else { "absent" },
-            if in_keyring { "present" } else { "absent" }
-        );
+        kind_facts.push((
+            format!("{kind:?}"),
+            env_name.to_string(),
+            env_present,
+            in_keyring,
+        ));
     }
-    println!(
-        "  capabilities    : streaming=yes tools={} tool_choice=auto",
-        cfg.provider != ProviderKind::Mock
-    );
     let provider = zcode_provider::build_provider(
         cfg.provider,
         &cfg.base_url,
         zcode_provider::credentials::resolve_api_key(cfg, Some(&KeyringCredentialStore::default())),
         15,
     );
-    println!("  connectivity    : probing {} ...", provider.name());
-    match tokio::time::timeout(std::time::Duration::from_secs(20), provider.health()).await {
-        Ok(Ok(h)) => {
-            let auth = if h.detail.contains("401") || h.detail.contains("403") {
-                "rejected (check credentials)"
-            } else if h.ok {
-                "ok"
-            } else {
-                "endpoint error (see detail)"
-            };
-            println!("  health          : ok={} auth={}", h.ok, auth);
-            println!(
-                "  detail          : {}",
-                h.detail.chars().take(200).collect::<String>()
-            );
-            if !h.models.is_empty() {
-                let shown: Vec<String> = h.models.iter().take(5).cloned().collect();
-                println!(
-                    "  models ({})     : {}{}",
-                    h.models.len(),
-                    shown.join(", "),
-                    if h.models.len() > 5 { " …" } else { "" }
-                );
-            }
-        }
-        Ok(Err(e)) => println!(
-            "  health          : error={}",
-            e.to_string().chars().take(200).collect::<String>()
+    let (health_ok, health_detail, health_models, health_error): (
+        Option<bool>,
+        String,
+        Vec<String>,
+        Option<String>,
+    ) = match tokio::time::timeout(std::time::Duration::from_secs(20), provider.health()).await {
+        Ok(Ok(h)) => (
+            Some(h.ok),
+            h.detail.chars().take(200).collect(),
+            h.models,
+            None,
         ),
-        Err(_) => println!("  health          : timeout after 20s (endpoint unreachable?)"),
+        Ok(Err(e)) => (
+            None,
+            String::new(),
+            vec![],
+            Some(e.to_string().chars().take(200).collect()),
+        ),
+        Err(_) => (
+            None,
+            String::new(),
+            vec![],
+            Some("timeout after 20s (endpoint unreachable?)".to_string()),
+        ),
+    };
+    let base_url_shown = if cfg.base_url.is_empty() {
+        cfg.provider.default_base_url().to_string()
+    } else {
+        cfg.base_url.clone()
+    };
+    if json_out {
+        let kinds: Vec<serde_json::Value> = kind_facts
+            .iter()
+            .map(|(k, env_name, env_present, in_keyring)| {
+                serde_json::json!({"kind": k, "env_var": env_name, "env_present": env_present, "keyring_present": in_keyring})
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({
+                "provider": format!("{:?}", cfg.provider),
+                "provider_name": provider.name(),
+                "model": cfg.model,
+                "base_url": base_url_shown,
+                "profile": profile_name,
+                "kinds": kinds,
+                "capabilities": {"streaming": true, "tools": cfg.provider != ProviderKind::Mock, "tool_choice": "auto"},
+                "health_ok": health_ok,
+                "health_detail": health_detail,
+                "health_error": health_error,
+                "models_count": health_models.len(),
+                "models_sample": health_models.iter().take(5).cloned().collect::<Vec<_>>(),
+            })
+        );
+        return;
+    }
+    println!("provider doctor");
+    println!(
+        "  active provider : {:?} (model {}, base_url {}){}",
+        cfg.provider,
+        cfg.model,
+        base_url_shown,
+        match &profile_name {
+            Some(n) => format!(" [via active desktop profile \"{n}\"]"),
+            None => String::new(),
+        }
+    );
+    for (kind, env_name, env_present, in_keyring) in &kind_facts {
+        println!(
+            "  {kind}: env[{env_name}]={} os-keyring={}",
+            if *env_present { "present" } else { "absent" },
+            if *in_keyring { "present" } else { "absent" }
+        );
+    }
+    println!(
+        "  capabilities    : streaming=yes tools={} tool_choice=auto",
+        cfg.provider != ProviderKind::Mock
+    );
+    println!("  connectivity    : probing {} ...", provider.name());
+    if let Some(err) = &health_error {
+        if health_ok.is_none() && err.starts_with("timeout") {
+            println!("  health          : timeout after 20s (endpoint unreachable?)");
+        } else {
+            println!("  health          : error={err}");
+        }
+    } else if let Some(ok) = health_ok {
+        let auth = if health_detail.contains("401") || health_detail.contains("403") {
+            "rejected (check credentials)"
+        } else if ok {
+            "ok"
+        } else {
+            "endpoint error (see detail)"
+        };
+        println!("  health          : ok={} auth={}", ok, auth);
+        println!("  detail          : {health_detail}");
+        if !health_models.is_empty() {
+            let shown: Vec<String> = health_models.iter().take(5).cloned().collect();
+            println!(
+                "  models ({})     : {}{}",
+                health_models.len(),
+                shown.join(", "),
+                if health_models.len() > 5 { " …" } else { "" }
+            );
+        }
     }
     println!("  note            : secrets are never printed; env vars override the OS keyring");
 }
@@ -368,7 +428,7 @@ async fn main() -> anyhow::Result<()> {
             action: ProviderAction::Doctor,
         }) => {
             let cfg = make_config(&cli);
-            provider_doctor(&cfg).await;
+            provider_doctor(&cfg, cli.json).await;
         }
         Some(Cmd::Serve {
             host,
@@ -397,6 +457,32 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Doctor) => {
             let (eff, profile_name) = effective_cfg_with_profile(&cfg);
+            if cli.json {
+                let sessions = Store::open(&cfg.db_path())
+                    .ok()
+                    .and_then(|s| s.count_sessions().ok());
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "workspace": cfg.workspace.display().to_string(),
+                        "data_dir": cfg.data_dir.display().to_string(),
+                        "db": cfg.db_path().display().to_string(),
+                        "provider": format!("{:?}", eff.provider),
+                        "model": eff.model,
+                        "base_url": if eff.base_url.is_empty() {
+                            eff.provider.default_base_url()
+                        } else {
+                            &eff.base_url
+                        },
+                        "profile": profile_name,
+                        "api_key_env": eff.api_key_env,
+                        "api_key_present": eff.api_key().is_some(),
+                        "mode": format!("{:?}", cfg.permission_mode),
+                        "sessions": sessions,
+                    })
+                );
+                return Ok(());
+            }
             println!("workspace: {}", cfg.workspace.display());
             println!("data_dir:  {}", cfg.data_dir.display());
             println!("db:        {}", cfg.db_path().display());

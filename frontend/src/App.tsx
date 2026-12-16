@@ -306,6 +306,9 @@ export default function App() {
   const [customCommands, setCustomCommands] = useState<string[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [attachedTexts, setAttachedTexts] = useState<{ name: string; content: string }[]>([]);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
   const [officeMode, setOfficeMode] = useState(() => localStorage.getItem("zcode-interface-mode") === "office");
   const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
   const [termOpen, setTermOpen] = useState(() => localStorage.getItem("zcode-term-open") === "1");
@@ -969,6 +972,10 @@ export default function App() {
       } else if (e.type === "usage") setUsage(e.usage);
       else if (e.type === "error") setMessages((m) => [...m, { role: "error", content: e.message }]);
     };
+    for (const t of attachedTexts) {
+      sentText += `\n\n--- Context from @${t.name} ---\n${t.content.slice(0, 8000)}`;
+    }
+    if (attachedTexts.length) setAttachedTexts([]);
     const sendImages = [...imagePaths, ...pendingImages];
     if (pendingImages.length) setPendingImages([]);
     if (sendImages.length) pushToast(`Attaching ${sendImages.length} image(s) as multimodal content`);
@@ -1628,12 +1635,43 @@ export default function App() {
                 )}
               </div>
             )}
-            {pendingImages.length > 0 && (
+            <input ref={imageInputRef} type="file" accept="image/*" multiple hidden aria-label="Attach image files" onChange={(e) => {
+              const files = [...(e.target.files ?? [])].filter((f) => f.type.startsWith("image/"));
+              for (const f of files.slice(0, 4)) {
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const url = String(reader.result ?? "");
+                  if (url) setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, url]));
+                };
+                reader.readAsDataURL(f);
+              }
+              if (files.length) pushToast("Image selected — will attach on send");
+              e.target.value = "";
+            }} />
+            <input ref={textInputRef} type="file" multiple hidden aria-label="Attach text files" onChange={(e) => {
+              for (const f of [...(e.target.files ?? [])]) {
+                if (f.size > 512 * 1024) { pushToast(`Skipped ${f.name}: over 512 KB`, "error"); continue; }
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const text = String(reader.result ?? "");
+                  if (text) setAttachedTexts((prev) => [...prev, { name: f.name, content: text }]);
+                };
+                reader.readAsText(f);
+              }
+              e.target.value = "";
+            }} />
+            {(pendingImages.length > 0 || attachedTexts.length > 0) && (
               <div className="pending-images" aria-label="Attached images">
                 {pendingImages.map((src, i) => (
                   <span key={i} className="pending-img">
                     <img src={src} alt={`Attached image ${i + 1}`} />
                     <button type="button" aria-label={`Remove attached image ${i + 1}`} onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}><IconX /></button>
+                  </span>
+                ))}
+                {attachedTexts.map((t, i) => (
+                  <span key={`t-${i}`} className="pending-text-chip" title={t.name}>
+                    <span className="pending-text-name">@{t.name}</span>
+                    <button type="button" aria-label={`Remove attached file ${t.name}`} onClick={() => setAttachedTexts((prev) => prev.filter((_, j) => j !== i))}><IconX /></button>
                   </span>
                 ))}
               </div>
@@ -1645,6 +1683,8 @@ export default function App() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   <DropdownMenuItem onSelect={() => openPane("files")}>Add files…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => imageInputRef.current?.click()}>Add image…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => textInputRef.current?.click()}>Add file as context…</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => { const p = window.prompt("Workspace-relative image path to attach (png/jpg/gif/webp)", "screenshots/"); if (p?.trim()) { setInput((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${p.trim()} `); inputRef.current?.focus(); } }}>Add image by path…</DropdownMenuItem>
                   {cuEnabled && <DropdownMenuItem onSelect={() => void attachScreenshot()}>Take screenshot</DropdownMenuItem>}
                   <DropdownMenuItem onSelect={() => openPane("terminal")}>Open terminal</DropdownMenuItem>

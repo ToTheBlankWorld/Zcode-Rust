@@ -375,6 +375,27 @@ Rust backend, live-verified against **OpenRouter `meta/muse-ember-1.1:free`**.
         time.sleep(5)
     print(f"pages updated: {pages_ok}")
     print(f"release: {rel['url']}")
+    # 8. Poll CI for the tag push (best-effort report only; local gates already ran).
+    try:
+        time.sleep(10)
+        out = subprocess.run(["gh", "run", "list", "--repo", "ToTheBlankWorld/Zcode-Rust", "--workflow", "CI",
+                              "--branch", f"v{new_ver}", "--limit", "1", "--json", "databaseId,status"],
+                             capture_output=True, text=True)
+        runs = json.loads(out.stdout or "[]")
+        if runs:
+            rid = runs[0]["databaseId"]
+            for _ in range(36):
+                o2 = subprocess.run(["gh", "run", "view", str(rid), "--repo", "ToTheBlankWorld/Zcode-Rust",
+                                     "--json", "status,conclusion"], capture_output=True, text=True)
+                st = json.loads(o2.stdout or "{}")
+                if st.get("status") == "completed":
+                    print(f"CI: {st.get('conclusion')} https://github.com/ToTheBlankWorld/Zcode-Rust/actions/runs/{rid}")
+                    break
+                time.sleep(10)
+            else:
+                print(f"CI: still running https://github.com/ToTheBlankWorld/Zcode-Rust/actions/runs/{rid}")
+    except Exception as e:
+        print(f"CI poll skipped: {e}")
     return 0 if (ok and pages_ok) else 1
 
 

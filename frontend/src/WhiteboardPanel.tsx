@@ -99,7 +99,17 @@ export default function WhiteboardPanel() {
   }
   function endStroke() { drawingRef.current = false; }
 
+  function undoStroke() {
+    setStrokes((s) => s.slice(0, -1));
+    setPenDown(false);
+  }
+
   function onKeyDown(e: React.KeyboardEvent) {
+    if (e.ctrlKey && (e.key === "z" || e.key === "Z")) {
+      e.preventDefault();
+      undoStroke();
+      return;
+    }
     const step = e.shiftKey ? 0.005 : 0.02;
     let dx = 0, dy = 0;
     if (e.key === "ArrowLeft") dx = -step;
@@ -205,6 +215,7 @@ export default function WhiteboardPanel() {
         <Button size="sm" onClick={() => void save()}>Save</Button>
         <Button size="sm" variant="outline" onClick={fresh}>New</Button>
         <Button size="sm" variant="outline" onClick={exportPng}>Export PNG</Button>
+        <Button size="sm" variant="outline" disabled={strokes.length === 0} onClick={undoStroke} title="Remove last stroke (Ctrl+Z on canvas)">Undo</Button>
         <Button size="sm" variant="ghost" aria-label={`Delete whiteboard ${name}`} title="Delete board" onClick={() => void removeBoard(name.trim())}><IconTrash /></Button>
       </div>
       <div className="wb-colors" role="group" aria-label="Stroke color">

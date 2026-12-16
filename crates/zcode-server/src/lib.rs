@@ -3265,6 +3265,66 @@ async fn create_file_ep(
     }
 }
 
+#[derive(Deserialize)]
+pub struct FileDeleteBody {
+    pub path: String,
+}
+
+/// Delete a workspace file (Files pane). Confined to the workspace, files
+/// only (never directories, never .git internals).
+async fn delete_file_ep(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<FileDeleteBody>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let rel = body.path.trim().replace('\\', "/");
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.split('/').any(|seg| seg == "..")
+        || rel.starts_with(".git/")
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "path must be workspace-relative without '..'"})),
+        )
+            .into_response();
+    }
+    let ws = st.effective_config().workspace;
+    let Ok(ws_canon) = std::fs::canonicalize(&ws) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "workspace unavailable"})),
+        )
+            .into_response();
+    };
+    let target = ws.join(&rel);
+    let Ok(canon) = std::fs::canonicalize(&target) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("file '{rel}' not found")})),
+        )
+            .into_response();
+    };
+    if !canon.starts_with(&ws_canon) || !canon.is_file() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "path escapes the workspace or is not a file"})),
+        )
+            .into_response();
+    }
+    match std::fs::remove_file(&canon) {
+        Ok(()) => Json(json!({"deleted": rel})).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -3305,6 +3365,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/api/tools/execute", post(execute_tool))
         .route("/api/files/raw", get(get_raw_file))
         .route("/api/files/create", post(create_file_ep))
+        .route("/api/files/delete", post(delete_file_ep))
         .route("/api/extensions/hooks/run", post(run_hooks_ep))
         .route("/api/extensions/install", post(install_plugin))
         .route("/api/extensions/install-skill", post(install_skill))
@@ -3922,6 +3983,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(dup.status().as_u16(), 409);
+        let del = client
+            .post(format!("{base}/api/files/delete"))
+            .json(&json!({"path": "notes-test.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del.status().as_u16(), 200);
+        assert!(!dir.join("notes-test.txt").exists());
+        let del_again = client
+            .post(format!("{base}/api/files/delete"))
+            .json(&json!({"path": "notes-test.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_again.status().as_u16(), 404);
+        let del_evil = client
+            .post(format!("{base}/api/files/delete"))
+            .json(&json!({"path": "../evil.txt"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_evil.status().as_u16(), 400);
         let evil = client
             .post(format!("{base}/api/files/create"))
             .json(&json!({"path": "../evil.txt"}))

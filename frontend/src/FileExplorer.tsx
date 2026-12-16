@@ -78,6 +78,20 @@ export default function FileExplorer() {
   }
 
   const [newName, setNewName] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  useEffect(() => { setConfirmDelete(false); }, [preview?.path]);
+  async function deletePreviewFile() {
+    if (!preview) return;
+    if (!confirmDelete) { setConfirmDelete(true); return; }
+    try {
+      const r = await fetch(`${API_BASE}/api/files/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: preview.path }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`);
+      setPreview(null);
+      setConfirmDelete(false);
+      await load(dir);
+    } catch (e: any) { setErr(String(e?.message ?? e)); }
+  }
   async function createFile() {
     if (newName === null || !newName.trim()) { setNewName(null); return; }
     const fname = newName.trim();
@@ -98,6 +112,7 @@ export default function FileExplorer() {
         <button onClick={() => void load("")}>⌂ root</button>
         {dir && <button onClick={() => void load(dir.split("/").slice(0, -1).join("/"))}>↑ up</button>}
         <span className="muted">{dir || "workspace"}</span>
+        <input className="file-filter" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter…" aria-label="Filter files" />
         <span className="spacer" />
         <button onClick={() => setNewName("")}>+ New file</button>
       </div>
@@ -110,19 +125,21 @@ export default function FileExplorer() {
       )}
       {err && <p className="muted error-text">{err}</p>}
       <div className="file-list">
-        {entries.map((e) => (
+        {entries.filter((e) => !filter.trim() || e.toLowerCase().includes(filter.trim().toLowerCase())).map((e) => (
           <button key={e} className="file-row" onClick={() => void open(e)}>
             {e.endsWith("/") ? <IconFolder /> : <span className="file-dot" />}
             <span>{e}</span>
           </button>
         ))}
         {entries.length === 0 && !err && <p className="muted">Empty directory.</p>}
+        {entries.length > 0 && filter.trim() && !entries.some((e) => e.toLowerCase().includes(filter.trim().toLowerCase())) && <p className="muted">No files match “{filter.trim()}”.</p>}
       </div>
       {preview && (
         <div className="file-preview">
           <div className="file-preview-head">
             <span>{preview.path}</span>
             <button onClick={() => { window.dispatchEvent(new CustomEvent("zcode-attach-path", { detail: { path: preview.path } })); }}>Attach to composer</button>
+            <button className={confirmDelete ? "danger-once" : ""} onClick={() => void deletePreviewFile()}>{confirmDelete ? "Confirm delete" : "Delete"}</button>
             <button onClick={() => setPreview(null)}>close</button>
           </div>
           {preview.html ? (

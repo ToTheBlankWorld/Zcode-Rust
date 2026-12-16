@@ -263,6 +263,18 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteHits, setPaletteHits] = useState<any[]>([]);
+  useEffect(() => {
+    if (!paletteOpen || paletteQuery.trim().length < 2) { setPaletteHits([]); return; }
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      try {
+        const r = await (await fetch(`${API_BASE}/api/sessions/search?q=${encodeURIComponent(paletteQuery.trim())}`)).json();
+        if (!cancelled) setPaletteHits(Array.isArray(r.results) ? r.results : []);
+      } catch { if (!cancelled) setPaletteHits([]); }
+    }, 300);
+    return () => { cancelled = true; window.clearTimeout(t); };
+  }, [paletteOpen, paletteQuery]);
   const [paletteIdx, setPaletteIdx] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const pushToast = useCallback((msg: string, kind: ToastItem["kind"] = "ok") => {
@@ -953,10 +965,11 @@ export default function App() {
       { id: "updates", label: "Check for updates", icon: <IconRefresh />, run: () => setPaneTab("updates") },
       { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? <IconSun /> : <IconMoon />, run: () => setTheme(theme === "dark" ? "light" : "dark") },
       ...sessions.map((s) => ({ id: `sess-${s.id}`, label: s.title, hint: baseName(s.workspace), icon: <IconFolder />, run: () => void loadSession(s.id) })),
+      ...paletteHits.filter((h: any) => !sessions.some((s) => s.id === h.id && (!q || s.title.toLowerCase().includes(q)))).map((h: any) => ({ id: `hit-${h.id}`, label: h.title, hint: String(h.snippet ?? "").slice(0, 48), icon: <IconSearch />, run: () => void loadSession(h.id) })),
       ...profiles.map((pr: any) => ({ id: `prof-${pr.id}`, label: `Activate profile: ${pr.name}`, hint: pr.model || pr.kind, icon: <IconKey />, run: () => void activateProfile(pr.id) })),
     ];
-    return q ? all.filter((a) => a.label.toLowerCase().includes(q) || (a.hint ?? "").toLowerCase().includes(q)) : all;
-  }, [paletteQuery, sessions, profiles, theme, loadSession, histIdx]);
+    return q ? all.filter((a) => a.id.startsWith("hit-") || a.label.toLowerCase().includes(q) || (a.hint ?? "").toLowerCase().includes(q)) : all;
+  }, [paletteQuery, sessions, profiles, theme, loadSession, histIdx, paletteHits]);
 
   useEffect(() => {
     if (!booted) return;

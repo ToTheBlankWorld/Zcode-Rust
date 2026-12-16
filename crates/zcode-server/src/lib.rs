@@ -3042,6 +3042,94 @@ async fn host_guard(
     next.run(req).await
 }
 
+// ----- Database backups: list snapshots; restore queues a pending swap
+// that Store::open applies on next launch (restart required). -----
+
+fn backup_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("zcode-rust.db.bak-")
+                || name.starts_with("zcode-rust.db.pre-restore-")
+            {
+                out.push(e.path());
+            }
+        }
+    }
+    out.sort();
+    out.reverse();
+    out
+}
+
+async fn list_backups(State(st): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let backups: Vec<Value> = backup_files(&st.config.data_dir)
+        .iter()
+        .map(|p| {
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let (size, modified_at) = p
+                .metadata()
+                .map(|m| {
+                    (
+                        m.len(),
+                        m.modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0),
+                    )
+                })
+                .unwrap_or((0, 0));
+            json!({"name": name, "size": size, "modified_at": modified_at})
+        })
+        .collect();
+    Json(json!({"backups": backups})).into_response()
+}
+
+async fn restore_backup(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if let Err(code) = st.check_auth(&headers, None) {
+        return (code, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    let valid = (name.starts_with("zcode-rust.db.bak-")
+        || name.starts_with("zcode-rust.db.pre-restore-"))
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..");
+    if !valid {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid backup name"})),
+        )
+            .into_response();
+    }
+    if !st.config.data_dir.join(&name).exists() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("backup '{name}' not found")})),
+        )
+            .into_response();
+    }
+    match std::fs::write(st.config.data_dir.join("restore-pending.txt"), &name) {
+        Ok(()) => Json(json!({"restore_pending": name, "restart_required": true})).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     // CORS: allow the Tauri webview origin and local dev origins only.
     // (The release desktop app serves the UI from tauri://localhost /
@@ -3115,6 +3203,8 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
             "/api/whiteboards/:name",
             get(get_whiteboard).delete(delete_whiteboard),
         )
+        .route("/api/backups", get(list_backups))
+        .route("/api/backups/:name/restore", post(restore_backup))
         .route("/api/extensions/skills/:name", get(get_skill_content))
         .route("/api/profiles", get(list_profiles).post(create_profile))
         .route("/api/profiles/:id", axum::routing::delete(delete_profile))

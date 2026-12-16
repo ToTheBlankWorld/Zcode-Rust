@@ -1817,12 +1817,16 @@ function McpSettingsPage(props: PageProps) {
 function SyncPage(props: Props) {
   const [dataDir, setDataDir] = useState("");
   const [hosts, setHosts] = useState<any[]>([]);
+  const [backups, setBackups] = useState<any[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const loadHosts = useCallback(async () => {
     try { setHosts((await req("/api/remote/hosts")).hosts ?? []); } catch { /* offline */ }
   }, []);
   useEffect(() => {
     void loadHosts();
+    void (async () => {
+      try { setBackups((await req("/api/backups")).backups ?? []); } catch { /* offline */ }
+    })();
     void (async () => {
       try {
         const cfg = (await api.config()).config ?? {};
@@ -1957,6 +1961,24 @@ function SyncPage(props: Props) {
           <Button variant="outline" onClick={() => fileRef.current?.click()}>Import data…</Button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
         </div>
+      </PageCard>
+      <PageCard>
+        <h3 className="settings-card-title">Database backups</h3>
+        <p className="muted">Automatic snapshots are taken before schema migrations (kept alongside the database). Restoring parks the current database first and applies on next launch.</p>
+        {backups.length === 0 ? (
+          <p className="muted">No snapshots yet.</p>
+        ) : backups.map((b: any) => (
+          <div key={b.name} className="settings-row">
+            <span className="mono wrap-any">{b.name} <span className="muted">· {Math.round((b.size ?? 0) / 1024)} KB · {relTime((b.modified_at ?? 0) * 1000)}</span></span>
+            <Button size="sm" variant="outline" onClick={async () => {
+              if (!window.confirm(`Restore ${b.name}? The current database is parked first; restart Zcode-Rust to apply.`)) return;
+              try {
+                await req(`/api/backups/${encodeURIComponent(b.name)}/restore`, { method: "POST" });
+                props.pushToast("Restore queued — restart Zcode-Rust to apply");
+              } catch (e: any) { props.pushToast(String(e?.message ?? e), "error"); }
+            }}>Restore</Button>
+          </div>
+        ))}
       </PageCard>
     </>
   );

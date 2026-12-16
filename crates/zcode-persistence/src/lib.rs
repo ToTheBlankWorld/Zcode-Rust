@@ -16,6 +16,7 @@ impl Store {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
+        Self::apply_pending_restore(path);
         Self::snapshot_if_stale(path);
         let conn = Connection::open(path).map_err(|e| CoreError::Storage(e.to_string()))?;
         let s = Self {
@@ -25,6 +26,44 @@ impl Store {
         s.migrate()?;
         Ok(s)
     }
+    /// If a restore was queued (marker file `restore-pending.txt` naming a
+    /// backup next to the DB), swap it in before opening: park the current
+    /// DB as `pre-restore-<ts>`, copy the backup over, drop WAL sidecars.
+    /// Best-effort; the marker is always consumed.
+    fn apply_pending_restore(path: &Path) {
+        if path == Path::new(":memory:") {
+            return;
+        }
+        let Some(parent) = path.parent() else { return };
+        let marker = parent.join("restore-pending.txt");
+        let Ok(name) = std::fs::read_to_string(&marker) else {
+            return;
+        };
+        let name = name.trim().to_string();
+        let _ = std::fs::remove_file(&marker);
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return;
+        }
+        let src = parent.join(&name);
+        if !src.exists() {
+            return;
+        }
+        if path.exists() {
+            let parked = parent.join(format!("zcode-rust.db.pre-restore-{}", now_ms()));
+            let _ = std::fs::copy(path, parked);
+        }
+        if std::fs::copy(&src, path).is_ok() {
+            let fname = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            for suffix in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(parent.join(format!("{fname}{suffix}")));
+            }
+        }
+    }
+
     /// Before migrations run against a database older than the current
     /// schema, copy it to `<name>.bak-<now_ms>` (keeping the newest 3).
     /// Best-effort: any failure is ignored so startup never hard-fails on
@@ -278,6 +317,45 @@ mod tests {
             1,
             "expected one pre-migration snapshot, got {after:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn pending_restore_swaps_db_on_open() {
+        let dir = std::env::temp_dir().join(format!("zcode-persist-restore-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("zcode-rust.db");
+        {
+            let s = Store::open(&db).unwrap();
+            let mut sess = Session::new("E:/ws", "mock-1");
+            sess.title = "current".into();
+            s.save_session(&sess).unwrap();
+        }
+        let backup_name = "zcode-rust.db.bak-123";
+        {
+            let s = Store::open(&dir.join(backup_name)).unwrap();
+            let mut sess = Session::new("E:/ws", "mock-1");
+            sess.title = "restored-marker".into();
+            s.save_session(&sess).unwrap();
+        }
+        std::fs::write(dir.join("restore-pending.txt"), backup_name).unwrap();
+        {
+            let s = Store::open(&db).unwrap();
+            let titles: Vec<String> = s
+                .list_sessions(10)
+                .unwrap()
+                .iter()
+                .map(|x| x.title.clone())
+                .collect();
+            assert_eq!(titles, vec!["restored-marker".to_string()]);
+        }
+        assert!(!dir.join("restore-pending.txt").exists(), "marker consumed");
+        let parked: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains("pre-restore"))
+            .collect();
+        assert_eq!(parked.len(), 1, "current db parked before swap: {parked:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

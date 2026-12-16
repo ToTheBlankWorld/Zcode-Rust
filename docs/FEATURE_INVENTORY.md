@@ -22,7 +22,7 @@ Evidence for Implemented rows is in `docs/PARITY_MATRIX.md`.
 | Model discovery / health | Implemented | `/models` (OpenAI-compat), provider `health()` |
 | Desktop app | Implemented | Tauri shell w/ embedded server; signed auto-update live since rc18 |
 | Web app | Implemented | React UI: sessions, streaming, approvals, MCP/plugins panels, terminal |
-| CLI | Partial | REPL + one-shot; no full TUI (approvals auto-deny in CLI) |
+| CLI | Implemented | REPL + one-shot + ratatui TUI; interactive approvals (TTY stdin prompt / TUI `y`/`a`/`n` keys, fail-closed deny on non-TTY); `provider doctor` + `mcp doctor` diagnostics |
 | MCP client + config sync | Implemented | stdio JSON-RPC client; `.zcode/config.json` (`mcp.servers`) + `.agents/mcp.json` (`mcpServers`) discovery; enable/disable/remove; bridge tools `mcp__server__tool` |
 | MCP streamable HTTP /codex configs | Planned | stdio transport only |
 | Plugins (manifest/discovery) | Partial | Discovery + enable/disable + diagnostics from `plugin.json`; no code execution, no marketplace, no CDN installs |

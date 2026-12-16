@@ -23,6 +23,7 @@ zcode-provider = { path = "../zcode-provider" }
 zcode-tools = { path = "../zcode-tools" }
 zcode-persistence = { path = "../zcode-persistence" }
 zcode-agent = { path = "../zcode-agent" }
+zcode-mcp = { path = "../zcode-mcp" }
 zcode-server = { path = "../zcode-server" }
 async-trait.workspace = true
 ratatui = "0.30"

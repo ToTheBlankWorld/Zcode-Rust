@@ -21,9 +21,10 @@
   screenshots, no form interaction, no cookie sessions). **Computer Use**
   is Windows-only (GDI screenshot + gated mouse/keyboard input); other
   platforms report unsupported.
-- **CLI approvals** auto-deny in TUI/REPL (no interactive approver);
-  approve via web/desktop UI or use `--permission-mode workspace_write`.
-  TUI falls back to the REPL when stdout is not a TTY.
+- **CLI approvals** are interactive: the REPL/one-shot CLI prompts on a TTY
+  (`y` once / `a` for session / anything else denies) and the TUI resolves
+  with `y`/`a`/`n` keys; non-TTY stdin fails closed (deny). TUI falls back
+  to the REPL when stdout is not a TTY.
 - **Desktop**: debug builds load the Vite dev URL (run
   `npm --prefix frontend run dev`); release builds embed the frontend.
   NSIS installer is **unsigned** (no Authenticode certificate in this
@@ -31,6 +32,7 @@
   `%APPDATA%\zcode-rust` and survives uninstall/upgrade by design.
 - **Providers**: OpenAI-compatible + Anthropic + mock. Anthropic ignores
   `reasoning_effort`/`response_format`. No account/team-plan resolution.
-- **Git restore** does not delete files created after the checkpoint.
+- **Git restore** does not delete files created after the checkpoint; the
+  restore dialog previews those untracked files before you confirm.
 - **Glob** supports `**`, `*`, `?`, and character classes; bare patterns
   match file names at any depth. Grep caps at 200 hits.

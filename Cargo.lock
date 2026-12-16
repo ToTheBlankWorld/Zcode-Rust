@@ -3555,6 +3555,7 @@ dependencies = [
  "uuid",
  "zcode-agent",
  "zcode-core",
+ "zcode-mcp",
  "zcode-persistence",
  "zcode-provider",
  "zcode-server",

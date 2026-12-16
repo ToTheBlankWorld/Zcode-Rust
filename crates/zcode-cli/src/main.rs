@@ -45,6 +45,11 @@ enum Cmd {
         #[command(subcommand)]
         action: ProviderAction,
     },
+    /// MCP server diagnostics
+    Mcp {
+        #[command(subcommand)]
+        action: McpAction,
+    },
     /// Full-screen terminal UI (ratatui)
     Tui {
         #[arg(long)]
@@ -78,6 +83,13 @@ enum Cmd {
 enum ProviderAction {
     /// Report provider configuration, credential presence (never values),
     /// endpoint connectivity, model availability and capabilities.
+    Doctor,
+}
+
+#[derive(Subcommand, Debug)]
+enum McpAction {
+    /// Report per-server connectivity plus tool/prompt/resource counts.
+    /// Never prints env values, args, or headers (they may hold secrets).
     Doctor,
 }
 
@@ -273,6 +285,154 @@ async fn provider_doctor(cfg: &AppConfig, json_out: bool) {
     println!("  note            : secrets are never printed; env vars override the OS keyring");
 }
 
+async fn mcp_doctor(cfg: &AppConfig, json_out: bool) {
+    use std::time::Duration;
+    use zcode_mcp::{McpManager, McpServerConfig};
+
+    let mut configs: Vec<McpServerConfig> = Vec::new();
+    let mut store_error: Option<String> = None;
+    match Store::open(&cfg.db_path()) {
+        Ok(store) => match store.get_setting("mcp_servers") {
+            Ok(Some(v)) => match serde_json::from_value::<Vec<McpServerConfig>>(v) {
+                Ok(list) => configs = list,
+                Err(e) => {
+                    store_error = Some(format!("stored mcp_servers setting is unparsable: {e}"))
+                }
+            },
+            Ok(None) => {}
+            Err(e) => store_error = Some(format!("could not read mcp_servers setting: {e}")),
+        },
+        Err(e) => store_error = Some(format!("could not open settings database: {e}")),
+    }
+    configs.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let manager = McpManager::new(15);
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    for c in &configs {
+        let mut row = serde_json::json!({
+            "name": c.name,
+            "transport": c.transport,
+            "enabled": c.enabled,
+        });
+        if let Err(e) = manager.upsert_config(c.clone()).await {
+            row["status"] = "invalid".into();
+            row["error"] = e.into();
+            rows.push(row);
+            continue;
+        }
+        if !c.enabled {
+            row["status"] = "disabled".into();
+            rows.push(row);
+            continue;
+        }
+        let client =
+            match tokio::time::timeout(Duration::from_secs(20), manager.client(&c.name)).await {
+                Ok(Ok(client)) => Some(client),
+                Ok(Err(e)) => {
+                    row["status"] = "error".into();
+                    row["error"] = e.to_string().into();
+                    None
+                }
+                Err(_) => {
+                    row["status"] = "error".into();
+                    row["error"] = "connect timed out after 20s".into();
+                    None
+                }
+            };
+        if let Some(client) = client {
+            match tokio::time::timeout(Duration::from_secs(20), client.list_tools()).await {
+                Ok(Ok(tools)) => {
+                    row["status"] = "ok".into();
+                    row["tools"] = tools.len().into();
+                }
+                Ok(Err(e)) => {
+                    row["status"] = "error".into();
+                    row["error"] = format!("tools/list failed: {e}").into();
+                }
+                Err(_) => {
+                    row["status"] = "error".into();
+                    row["error"] = "tools/list timed out after 20s".into();
+                }
+            }
+            // Prompts/resources are optional capabilities: record failures as
+            // notes instead of failing an otherwise healthy server.
+            match tokio::time::timeout(Duration::from_secs(20), client.list_prompts()).await {
+                Ok(Ok(prompts)) => row["prompts"] = prompts.len().into(),
+                Ok(Err(e)) => row["prompts_error"] = e.to_string().into(),
+                Err(_) => row["prompts_error"] = "timed out after 20s".into(),
+            }
+            match tokio::time::timeout(Duration::from_secs(20), client.list_resources()).await {
+                Ok(Ok(resources)) => row["resources"] = resources.len().into(),
+                Ok(Err(e)) => row["resources_error"] = e.to_string().into(),
+                Err(_) => row["resources_error"] = "timed out after 20s".into(),
+            }
+        }
+        rows.push(row);
+        manager.disconnect(&c.name).await;
+    }
+    manager.shutdown_all().await;
+
+    if json_out {
+        println!(
+            "{}",
+            serde_json::json!({"servers": rows, "store_error": store_error})
+        );
+        return;
+    }
+    println!("mcp doctor");
+    if let Some(e) = &store_error {
+        println!("  store error     : {e}");
+    }
+    if rows.is_empty() {
+        println!("  (no MCP servers configured in local settings)");
+        println!("  note            : secrets (env/args/headers) are never printed");
+        return;
+    }
+    let (mut ok, mut bad) = (0usize, 0usize);
+    for row in &rows {
+        let name = row["name"].as_str().unwrap_or("?");
+        let transport = row["transport"].as_str().unwrap_or("?");
+        let status = row["status"].as_str().unwrap_or("?");
+        match status {
+            "ok" => ok += 1,
+            "error" | "invalid" => bad += 1,
+            _ => {}
+        }
+        let fmt_count = |key: &str| -> String {
+            match row.get(key).and_then(|v| v.as_u64()) {
+                Some(n) => n.to_string(),
+                None => {
+                    if row.get(format!("{key}_error")).is_some() {
+                        "unsupported/failed".to_string()
+                    } else {
+                        "n/a".to_string()
+                    }
+                }
+            }
+        };
+        println!(
+            "  {name} ({transport}): status={status} tools={} prompts={} resources={}",
+            fmt_count("tools"),
+            fmt_count("prompts"),
+            fmt_count("resources")
+        );
+        if let Some(e) = row.get("error").and_then(|v| v.as_str()) {
+            println!("    error: {e}");
+        }
+        if let Some(e) = row.get("prompts_error").and_then(|v| v.as_str()) {
+            println!("    prompts: {e}");
+        }
+        if let Some(e) = row.get("resources_error").and_then(|v| v.as_str()) {
+            println!("    resources: {e}");
+        }
+    }
+    println!(
+        "  summary         : {ok} ok, {bad} failed/invalid, {} total",
+        rows.len()
+    );
+    println!("  note            : secrets (env/args/headers) are never printed");
+}
+
 fn make_config(cli: &Cli) -> AppConfig {
     let mut cfg = AppConfig::load_or_default(
         std::fs::canonicalize(&cli.workspace).unwrap_or_else(|_| cli.workspace.clone()),
@@ -429,6 +589,12 @@ async fn main() -> anyhow::Result<()> {
         }) => {
             let cfg = make_config(&cli);
             provider_doctor(&cfg, cli.json).await;
+        }
+        Some(Cmd::Mcp {
+            action: McpAction::Doctor,
+        }) => {
+            let cfg = make_config(&cli);
+            mcp_doctor(&cfg, cli.json).await;
         }
         Some(Cmd::Serve {
             host,

@@ -310,6 +310,34 @@ export default function App() {
   const [cuEnabled, setCuEnabled] = useState(() => localStorage.getItem("zcode-cu-enabled") === "1");
   const [termOpen, setTermOpen] = useState(() => localStorage.getItem("zcode-term-open") === "1");
   useEffect(() => { localStorage.setItem("zcode-term-open", termOpen ? "1" : "0"); }, [termOpen]);
+  // OS file drag-and-drop onto the window inserts @mentions (Tauri events
+  // carry real filesystem paths, unlike HTML5 drops in a webview).
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!(window as any).__TAURI__) return;
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const un = await getCurrentWindow().onDragDropEvent((e) => {
+          if (e.payload.type !== "drop") return;
+          const paths = (e.payload.paths ?? []) as string[];
+          if (!paths.length) return;
+          const wsNorm = workspacePath.replace(/\\/g, "/").replace(/\/+$/, "");
+          for (const p of paths) {
+            const pNorm = String(p).replace(/\\/g, "/");
+            const rel = wsNorm && pNorm.startsWith(wsNorm + "/") ? pNorm.slice(wsNorm.length + 1) : pNorm;
+            setInput((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@${rel} `);
+          }
+          pushToast(`Dropped ${paths.length} file(s) as @mentions`);
+          inputRef.current?.focus();
+        });
+        if (cancelled) un();
+        else unlisten = un;
+      } catch { /* drag-drop unavailable (browser build): ignore */ }
+    })();
+    return () => { cancelled = true; unlisten?.(); };
+  }, [workspacePath, pushToast]);
   const [fullView, setFullView] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);

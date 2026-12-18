@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Releases & downloads
+    url: https://github.com/ToTheBlankWorld/Zcode-Rust/releases
+    about: Installer, portable build, checksums, and signed updater manifest for every version.
+  - name: Documentation
+    url: https://github.com/ToTheBlankWorld/Zcode-Rust/blob/main/README.md
+    about: Start here — installation, features, and links to the full manual.
+  - name: Report a security vulnerability privately
+    url: https://github.com/ToTheBlankWorld/Zcode-Rust/security/advisories/new
+    about: Please do not open a public issue for security problems.

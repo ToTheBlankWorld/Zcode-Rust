@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a defect in Zcode-Rust
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please **never paste API keys, tokens, or
+        credential values** — `provider doctor` output is safe to share
+        (it only reports presence, never values).
+  - type: input
+    id: version
+    attributes:
+      label: Zcode-Rust version
+      placeholder: "e.g. 0.1.0-rc54 (check the installed exe's FileVersion, or the release name)"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Actual behavior, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps, plus the provider/model if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics (sanitized)
+      description: "`zcode-rust provider doctor` / `zcode-rust mcp doctor` output, or relevant log lines with secrets removed."
+    validations:
+      required: false
